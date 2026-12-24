@@ -1,7 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
-import { useSession } from 'next-auth/react';
+import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Loader2, ArrowUpRight, Gift } from 'lucide-react';
@@ -10,7 +9,6 @@ import { useSiteConfig } from '@/components/providers/site-config-provider';
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { data: session, status } = useSession();
   const siteConfig = useSiteConfig();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -22,38 +20,12 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // defaultBalance now comes from siteConfig
   const defaultBalance = siteConfig.defaultBalance;
-
-  // 已登录用户自动跳转
-  useEffect(() => {
-    if (status === 'authenticated' && session) {
-      router.replace('/create');
-    }
-  }, [status, session, router]);
 
   const handleCaptchaChange = useCallback((id: string, code: string) => {
     setCaptchaId(id);
     setCaptchaCode(code);
   }, []);
-
-  // 如果正在检查登录状态，显示加载中
-  if (status === 'loading') {
-    return (
-      <div className="min-h-52 flex items-center justify-center">
-        <div className="text-foreground/50">加载中...</div>
-      </div>
-    );
-  }
-
-  // 已登录则不渲染注册表单（等待跳转）
-  if (status === 'authenticated') {
-    return (
-      <div className="min-h-52 flex items-center justify-center">
-        <div className="text-foreground/50">正在跳转...</div>
-      </div>
-    );
-  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

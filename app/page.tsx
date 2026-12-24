@@ -13,7 +13,7 @@ export default async function LandingPage() {
       <FlowLines />
       <header className={styles.header}>
         <Brand name={site.siteName} />
-        <Link href="/login" className={styles.login}>
+        <Link prefetch={false} href="/login" className={styles.login}>
           登录 <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
         </Link>
       </header>
@@ -30,7 +30,7 @@ export default async function LandingPage() {
           <Headline title={site.siteTagline} />
         </h1>
         <p>{site.siteSubDescription}</p>
-        <Link href={site.registerEnabled ? '/register' : '/create'} className={styles.start}>
+        <Link prefetch={false} href={site.registerEnabled ? '/register' : '/create'} className={styles.start}>
           开始创作
           <span><ArrowUpRight size={18} strokeWidth={1.8} aria-hidden="true" /></span>
         </Link>
