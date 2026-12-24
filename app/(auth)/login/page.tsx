@@ -178,12 +178,14 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="text-center text-sm">
-            <span className="text-foreground/40">还没有账号？</span>{' '}
-            <Link href="/register" className="text-foreground/80 hover:text-foreground transition-colors">
-              立即注册
-            </Link>
-          </div>
+          {siteConfig.registerEnabled && (
+            <div className="text-center text-sm">
+              <span className="text-foreground/40">还没有账号？</span>{' '}
+              <Link href="/register" className="text-foreground/80 hover:text-foreground transition-colors">
+                立即注册
+              </Link>
+            </div>
+          )}
         </div>
       </main>
 

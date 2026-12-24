@@ -26,6 +26,7 @@ export const getPublicSiteConfig = cache(async (): Promise<ExtendedSiteConfig> =
     contactEmail: resolveSiteCopy(config.siteConfig?.contactEmail, DEFAULT_CONTACT_EMAIL),
     copyright: resolveSiteCopy(config.siteConfig?.copyright, DEFAULT_COPYRIGHT),
     poweredBy: resolveSiteCopy(config.siteConfig?.poweredBy, DEFAULT_POWERED_BY),
+    registerEnabled: config.registerEnabled,
     defaultBalance: config.defaultBalance ?? 100,
     squareEnabled: false,
     gachaEnabled: false,

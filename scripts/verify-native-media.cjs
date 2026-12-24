@@ -23,6 +23,16 @@ const { apiBase, imageDefaults, videoDefaults, supportsProvider } = require('../
 const { resolveImageStorageConfig } = require('../lib/db/system-config-image-storage');
 const { byteRange } = require('../lib/media-stream');
 
+test('site copy uses SanHub defaults and preserves custom branding', () => {
+  const { DEFAULT_SITE_NAME, DEFAULT_COPYRIGHT, DEFAULT_SITE_DESCRIPTION, resolveSiteCopy } = require('../lib/site-copy');
+  assert.equal(DEFAULT_SITE_NAME, 'SanHub');
+  assert.equal(resolveSiteCopy(' SANHUB ', DEFAULT_SITE_NAME), 'SanHub');
+  assert.equal(resolveSiteCopy('Copyright © 2025 SANHUB', DEFAULT_COPYRIGHT), DEFAULT_COPYRIGHT);
+  assert.equal(resolveSiteCopy(DEFAULT_SITE_DESCRIPTION.replace('SanHub', 'SANHUB'), DEFAULT_SITE_DESCRIPTION), DEFAULT_SITE_DESCRIPTION);
+  assert.equal(resolveSiteCopy('My Studio', DEFAULT_SITE_NAME), 'My Studio');
+  assert.equal(resolveSiteCopy('SANHUB', 'A custom title'), 'SANHUB');
+});
+
 const address = 'https://mock.invalid/prefix';
 const cloud = address + '/v1/projects/test/locations/global';
 const reference = { mimeType: 'image/png', data: 'data:image/png;base64,YQ==' };

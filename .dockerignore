@@ -47,6 +47,8 @@ docker-compose.yml
 .dockerignore
 
 # Local dev / tooling
+artifacts
+.codex-checkpoints
 .tmp
 .lh
 mobileUI
