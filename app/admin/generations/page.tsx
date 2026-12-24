@@ -40,6 +40,8 @@ interface GenerationRecord {
     sourceGenerationId?: string;
     referenceImages?: string[];
     imageCount?: number;
+    videoCount?: number;
+    sourceVideoGenerationId?: string;
   };
   prompt: string;
   resultUrl: string;
@@ -343,6 +345,13 @@ export default function GenerationsPage() {
               <p className="mt-2 whitespace-pre-wrap rounded-md border border-border bg-background p-3 text-foreground">
                 {selected.prompt || '-'}
               </p>
+            </div>
+            <div className="text-xs text-muted-foreground">
+              参考图 {selected.params?.imageCount || 0} 张 · 参考视频 {selected.params?.videoCount || 0} 段
+              {selected.params?.sourceVideoGenerationId && (
+                <a className="ml-2 underline" href={'/api/media/' + encodeURIComponent(selected.params.sourceVideoGenerationId)}
+                  target="_blank" rel="noreferrer">查看来源视频</a>
+              )}
             </div>
             <GenerationReferenceImages generation={selected} />
             <div className="flex gap-2">

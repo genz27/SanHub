@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { MAX_VIDEO_INPUT_BYTES, videoSizeError, type VideoLimits } from './video-references';
+import { formatUploadLimit, MAX_VIDEO_INPUT_BYTES, videoSizeError, type VideoLimits } from './video-references';
 import { MAX_REFERENCE_BYTES, type ReferenceImage } from './media-input';
 
 export class VideoInputError extends Error {}
+export type VideoSource = Blob | { type: string; size: number; buffer: Buffer };
 
 // The app accepts inline JPEG, PNG and WebP images. Read the header without
 // rasterising high-resolution images into application memory.
@@ -51,11 +52,18 @@ export async function videoSubmission(request: Request, maxVideos = 5) {
   if (!body.headers.get('content-type')?.includes('multipart/form-data')) {
     const data = await body.json();
     if (data?.referenceVideos != null) throw new Error('Video files require multipart uploads');
-    return { data, videos: [] as Blob[] };
+    return { data, videos: [] as VideoSource[] };
   }
   const form = await body.formData();
+  for (const field of ['expectedImageCount', 'expectedVideoCount', 'referenceImageUrl', 'referenceVideoId']) {
+    if (form.getAll(field).length > 1) throw new VideoInputError('Duplicate reference parameter');
+  }
   let total = 0;
-  form.forEach(field => { if (field instanceof Blob) total += field.size; });
+  form.forEach((field, name) => {
+    if (!(field instanceof Blob)) return;
+    if (name !== 'files' && name !== 'referenceVideos') throw new VideoInputError('无法识别上传的素材字段');
+    total += field.size;
+  });
   if (total > MAX_VIDEO_INPUT_BYTES) throw new VideoInputError('Reference files too large');
   const data = Object.fromEntries(form);
   const images = form.getAll('files');
@@ -67,7 +75,7 @@ export async function videoSubmission(request: Request, maxVideos = 5) {
     if (!(file instanceof Blob) || file.size > MAX_REFERENCE_BYTES) throw new Error('Invalid image');
     return { mimeType: file.type, data: 'data:' + file.type + ';base64,' + Buffer.from(await file.arrayBuffer()).toString('base64') };
   }));
-  return { data: { ...data, files }, videos: videos as Blob[] };
+  return { data: { ...data, files }, videos: videos as VideoSource[] };
 }
 
 // Walk only direct ISO BMFF children, skipping the media payload without decoding frames.
@@ -134,12 +142,14 @@ function checkFrameRate(table: Buffer, timescale: number, ticks: number, limits:
   if (frames !== count || elapsed !== ticks) throw error;
 }
 
-export async function readVideo(file: Blob, limits: VideoLimits) {
-  if (!file.size || file.size > limits.maxBytes ||
+export async function readVideo(file: VideoSource, limits: VideoLimits) {
+  const max = limits.maxVideoBytes ?? limits.maxBytes;
+  if (file.size > max) throw new VideoInputError('单段参考视频不能超过 ' + formatUploadLimit(max));
+  if (!file.size ||
       !(file.type === 'video/mp4' || (limits.mov && file.type === 'video/quicktime'))) {
     throw new VideoInputError('请检查参考视频格式和大小');
   }
-  const bytes = Buffer.from(await file.arrayBuffer());
+  const bytes = 'buffer' in file ? file.buffer : Buffer.from(await file.arrayBuffer());
   const movies = boxes(bytes, 'moov');
   if (movies.length !== 1 || !boxes(bytes, 'mdat').some(data => data.length)) throw new Error('Invalid video');
   const [movie] = movies;

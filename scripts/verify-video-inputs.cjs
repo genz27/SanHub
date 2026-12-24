@@ -104,6 +104,10 @@ test('model and input dependent options stay within provider combinations', () =
   assert.equal(referenceError(meta, 20, [26, 4], 10), undefined);
   assert.equal(videoPromptError('meta', muse, '@Image1跟随@Video1', 1, 1), undefined);
   assert.equal(videoPromptError('meta', muse, 'no tags', 1, 1), undefined);
+  assert.equal(meta.maxVideoBytes, 50 * 1024 * 1024);
+  for (const tag of ['@image1', '@Video01', '@VIDEO2']) {
+    assert.match(videoPromptError('meta', muse, tag, 1, 2), /@Image1.*@Video1/);
+  }
   assert.match(videoPromptError('meta', muse, '@Image2', 1, 1), /@Image2/);
   assert.match(videoPromptError('meta', muse, '@Audio1', 1, 1), /@Audio1/);
   assert.match(videoPromptError('meta', muse, 'a'.repeat(32001), 0, 0), /32,000/);

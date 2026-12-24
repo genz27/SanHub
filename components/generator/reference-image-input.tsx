@@ -103,7 +103,7 @@ export function ReferenceImageInput({
   const [isDragging, setIsDragging] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const previewUrl = images[0]?.preview || externalReference?.previewUrl || '';
+  const previewUrl = externalReference?.previewUrl || images[0]?.preview || '';
   const totalCount = images.length + (externalReference ? 1 : 0);
   const hiddenCount = Math.max(0, totalCount - 1);
 
@@ -208,6 +208,10 @@ export function ReferenceImageInput({
     event.preventDefault();
     event.stopPropagation();
     setIsDragging(false);
+    if (Array.from(event.dataTransfer.files).some(file => file.type.startsWith('video/'))) {
+      toast({ title: '请将图片和视频分别拖到对应的素材框', variant: 'destructive' });
+      return;
+    }
     addFiles(getImageFilesFromTransfer(event.dataTransfer), 'drop');
   };
 
@@ -215,12 +219,8 @@ export function ReferenceImageInput({
     event.preventDefault();
     event.stopPropagation();
 
-    if (images.length > 0) {
-      onRemoveImage(0);
-      return;
-    }
-
-    onClearExternalReference?.();
+    if (externalReference) onClearExternalReference?.();
+    else if (images.length) onRemoveImage(0);
   };
 
   return (
@@ -276,12 +276,12 @@ export function ReferenceImageInput({
                 </span>
               )}
             </div>
-            {externalReference && images.length === 0 && (
+            {externalReference && (
               <div className="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
                 {externalBadge}
               </div>
             )}
-            {images[0]?.label && (
+            {!externalReference && images[0]?.label && (
               <div className="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
                 {images[0].label}
               </div>
@@ -391,6 +391,30 @@ export function ReferenceImageInput({
           </div>
 
           <div className="grid max-h-56 grid-cols-3 gap-2 overflow-y-auto pr-1">
+            {externalReference && (
+              <div className="group relative aspect-square overflow-hidden rounded-lg border border-border/70 bg-background/60">
+                <img
+                  src={externalReference.previewUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
+                  {externalBadge}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onClearExternalReference?.()}
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white opacity-100 transition-colors hover:bg-red-500 sm:opacity-0 sm:group-hover:opacity-100"
+                  aria-label="Remove reused reference image"
+                  title="删除这张参考图"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
             {images.map((image, index) => (
               <div
                 key={`${image.preview}-${index}`}
@@ -419,30 +443,6 @@ export function ReferenceImageInput({
                 </button>
               </div>
             ))}
-
-            {externalReference && (
-              <div className="group relative aspect-square overflow-hidden rounded-lg border border-border/70 bg-background/60">
-                <img
-                  src={externalReference.previewUrl}
-                  alt=""
-                  className="h-full w-full object-cover"
-                  loading="lazy"
-                  decoding="async"
-                />
-                <div className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
-                  {externalBadge}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onClearExternalReference?.()}
-                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white opacity-100 transition-colors hover:bg-red-500 sm:opacity-0 sm:group-hover:opacity-100"
-                  aria-label="Remove reused reference image"
-                  title="删除这张参考图"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            )}
 
             <button
               type="button"

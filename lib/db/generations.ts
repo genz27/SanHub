@@ -95,6 +95,8 @@ export async function getAllGenerations(options: {
         ? row.param_kind
         : undefined,
       sourceGenerationId: row.param_source_generation_id || undefined,
+      sourceVideoGenerationId: row.param_source_video_generation_id || undefined,
+      ...(Number(row.param_video_count) > 0 ? { videoCount: Number(row.param_video_count) } : {}),
       ...(imageCount > 0 ? { imageCount } : {}),
       ...(referenceImages.length > 0 ? { referenceImages } : {}),
     },

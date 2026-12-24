@@ -8,6 +8,9 @@ import { toast } from '@/components/ui/toaster';
 export type Clip = { file: File; preview: string; seconds: number };
 
 async function loadClip(file: File, limits: VideoLimits): Promise<Clip> {
+  if (limits.maxVideoBytes && file.size > limits.maxVideoBytes) {
+    throw new Error('每段参考视频不能超过 ' + formatUploadLimit(limits.maxVideoBytes));
+  }
   if (file.size > limits.maxBytes || (file.type !== 'video/mp4' && !(limits.mov && file.type === 'video/quicktime'))) {
     throw new Error('请检查视频格式和大小');
   }
@@ -38,15 +41,21 @@ async function loadClip(file: File, limits: VideoLimits): Promise<Clip> {
   }
 }
 
-export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy }: {
+export type ClipMetadata = { id: string; seconds: number; width: number; height: number };
+
+export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, sourceId, onMetadata, onClearSource }: {
+  sourceId: string | null; onMetadata: (value: ClipMetadata) => void; onClearSource: () => void;
   clips: Clip[]; limits: VideoLimits; onAdd: (items: Clip[]) => boolean;
   onRemove: (index: number) => void; onBusy: (value: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const offset = Number(!!sourceId);
+  const count = clips.length + offset;
+  const label = (index: number) => limits.fps ? '@Video' + (index + 1) : '视频 ' + (index + 1);
   async function receive(list: File[]) {
     if (busy.current || !list.length) return;
-    if (list.length + clips.length > limits.videos) {
+    if (list.length + count > limits.videos) {
       toast({ title: '当前设置最多支持 ' + limits.videos + ' 段视频', variant: 'destructive' });
       return;
     }
@@ -77,18 +86,31 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy }: 
       <input type="file" className="hidden" ref={input} multiple={limits.videos > 1}
         accept={limits.mov ? 'video/mp4,video/quicktime' : 'video/mp4'}
         onChange={e => { void receive(Array.from(e.target.files || [])); e.target.value = ''; }} />
+      {sourceId && (
+        <div className="relative" key={sourceId}>
+          <video className="h-[68px] w-[84px] rounded-lg border object-cover" muted playsInline preload="metadata"
+            src={'/api/media/' + encodeURIComponent(sourceId) + '#t=0.08'}
+            onLoadedMetadata={({ currentTarget }) => onMetadata({
+              id: sourceId, seconds: currentTarget.duration, width: currentTarget.videoWidth, height: currentTarget.videoHeight,
+            })}
+            onError={() => onMetadata({ id: sourceId, seconds: 0, width: 0, height: 0 })} />
+          <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px] text-white">{label(0)}</span>
+          <button type="button" aria-label="移除来源视频" onClick={onClearSource}
+            className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full border bg-card"><X size={13} /></button>
+        </div>
+      )}
       {clips.map((clip, index) => (
         <div className="relative" key={clip.preview}>
           <video className="h-[68px] w-[84px] rounded-lg border object-cover" muted playsInline preload="metadata" src={clip.preview} />
-          <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px]">{index + 1} · {clip.seconds.toFixed(1)}s</span>
+          <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px]">{label(index + offset)}{!limits.fps && ' · ' + clip.seconds.toFixed(1) + 's'}</span>
           <button type="button" aria-label="移除参考视频" onClick={() => onRemove(index)}
             className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full border bg-card"><X size={13} /></button>
         </div>
       ))}
-      {clips.length < limits.videos && (
+      {count < limits.videos && (
         <button type="button" className="flex h-[68px] w-[84px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-border/70 text-foreground/60 hover:border-foreground/50"
           onClick={() => input.current?.click()}>
-          {clips.length ? <Plus size={18} /> : <Film size={18} />}
+          {count ? <Plus size={18} /> : <Film size={18} />}
           <span className="mt-1 text-[10px]">{limits.edit ? '参考视频 · 编辑' : '参考视频'}</span>
           <span className="text-[9px]">{limits.maxSeconds >= 60 ? 'MP4 / MOV' : (limits.mov ? 'MP4 / MOV' : 'MP4') + ' · ' + (limits.minSeconds ? limits.minSeconds + '–' : '≤') + limits.maxSeconds + 's'}</span>
         </button>

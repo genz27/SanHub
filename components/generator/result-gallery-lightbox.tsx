@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Copy,
   ExternalLink,
-  Image as ImageIcon,
   Loader2,
   Pencil,
   Trash2,
@@ -18,6 +17,7 @@ import { formatDate } from '@/lib/utils';
 import { toast } from '@/components/ui/toaster';
 import { displayPromptTitle, isRegionEditPrompt } from '@/lib/region-edit-document';
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
+import { referenceAction, ReferenceCounts } from '@/components/history/reuse-reference';
 
 type FailedTask = {
   id: string;
@@ -55,7 +55,6 @@ export function ResultGalleryLightbox({
   selected,
   selectedFailedTask,
   busyGenerationId,
-  canReuse,
   onCloseSelected,
   onCloseFailed,
   onReuseGeneration,
@@ -66,7 +65,6 @@ export function ResultGalleryLightbox({
   selected: Generation | null;
   selectedFailedTask: FailedTask | null;
   busyGenerationId: string | null;
-  canReuse: boolean;
   onCloseSelected: () => void;
   onCloseFailed: () => void;
   onReuseGeneration?: (generation: Generation, target: 'image' | 'video') => void;
@@ -86,6 +84,7 @@ export function ResultGalleryLightbox({
     };
   }, []);
   if ((!selected && !selectedFailedTask) || typeof document === 'undefined') return null;
+  const reuse = selected && onReuseGeneration ? referenceAction(selected) : null;
 
   return createPortal(
     <>
@@ -132,6 +131,7 @@ export function ResultGalleryLightbox({
                     className="max-h-full max-w-full rounded-xl border border-border/70 object-contain"
                     controls
                     autoPlay
+                    playsInline
                     loop
                   />
                 ) : (
@@ -169,10 +169,11 @@ export function ResultGalleryLightbox({
                       </span>
                     </button>
                   )}
-                  {canReuse && onReuseGeneration && (
-                    <button type="button" onClick={() => onReuseGeneration(selected, 'image')}
-                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border bg-white/5 text-sm hover:bg-white/10">
-                      <ImageIcon className="h-4 w-4" />用作参考图
+                  {reuse && onReuseGeneration && (
+                    <button type="button" onClick={() => onReuseGeneration(selected, reuse.target)}
+                      disabled={busyGenerationId === selected.id}
+                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border bg-white/5 text-sm hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50">
+                      <reuse.Icon aria-hidden className="h-4 w-4" />{reuse.label}
                     </button>
                   )}
                   <div className="flex gap-2">
@@ -200,6 +201,7 @@ export function ResultGalleryLightbox({
                   </div>
                 </div>
 
+                <ReferenceCounts generation={selected} />
                 <GenerationReferenceImages generation={selected} />
 
                 <div className="space-y-1">
