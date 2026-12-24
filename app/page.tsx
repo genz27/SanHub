@@ -1,12 +1,10 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
-import { AnimatedBackground } from '@/components/ui/animated-background';
 import { getPublicSiteConfig } from '@/lib/site-config';
 
 const CAPABILITIES = [
   { label: '图像生成', hint: 'Image' },
   { label: '视频生成', hint: 'Video' },
-  { label: '工作流', hint: 'Workspace' },
 ] as const;
 
 export default async function LandingPage() {
@@ -14,7 +12,6 @@ export default async function LandingPage() {
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
-      <AnimatedBackground variant="home" />
 
       <header className="relative z-10 h-14 border-b border-white/[0.06] bg-background/40 px-6 backdrop-blur-xl">
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between">

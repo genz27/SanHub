@@ -108,6 +108,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(!deferMedia);
   const shouldLoadMedia = hasRequestedMedia;
   const isVideo = isVideoGeneration(generation);
@@ -166,8 +167,8 @@ const GenerationResultCard = memo(function GenerationResultCard({
       className="group relative aspect-video bg-card/60 rounded-xl overflow-hidden cursor-pointer border border-border/70 hover:border-sky-500/50 hover:scale-[1.02] hover:shadow-[0_8px_24px_rgba(0,0,0,0.4),0_0_15px_rgba(14,165,233,0.15)] transition-all duration-300"
       style={deferMedia ? CARD_CONTAIN_STYLE : undefined}
       onClick={handleClick}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+      onMouseEnter={isVideo ? handleMouseEnter : undefined}
+      onMouseLeave={isVideo ? handleMouseLeave : undefined}
     >
       {isVideo ? (
         <>
@@ -186,12 +187,15 @@ const GenerationResultCard = memo(function GenerationResultCard({
           )}
           <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-card/75 border border-border/80 backdrop-blur-md rounded-lg flex items-center gap-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.2)]">
             <span className="text-[10px] font-bold text-sky-400">#{index + 1}</span>
-            <Play className="w-3 h-3 text-sky-400 animate-pulse" />
+          </div>
+          <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-sky-900/20 to-transparent group-hover:opacity-0">
+            <Play className="h-10 w-10 rounded-full border border-white/15 bg-white/10 p-3 text-white" />
           </div>
         </>
       ) : (
         <>
-          {!imageLoaded && <div className="absolute inset-0 bg-card/60 animate-pulse" />}
+          {imageFailed ? <div className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">预览不可用</div>
+            : !imageLoaded && <div className="absolute inset-0 bg-card/60 animate-pulse" />}
           {shouldLoadMedia && (
             <img
               src={generation.resultUrl}
@@ -203,6 +207,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
               decoding="async"
               draggable={false}
               onLoad={() => setImageLoaded(true)}
+              onError={() => setImageFailed(true)}
             />
           )}
           <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-card/75 border border-border/80 backdrop-blur-md rounded-lg shadow-[0_2px_8px_rgba(0,0,0,0.2)]">
@@ -391,10 +396,10 @@ export function ResultGallery({
                 <ImageIcon className="w-8 h-8 text-foreground/30" />
               </div>
               <p className="text-foreground/50">暂无生成结果</p>
-              <p className="text-foreground/30 text-sm mt-1">开始创作你的第一个作品</p>
+              <p className="text-foreground/30 text-sm mt-1">提交任务后，可在这里查看进度和下载作品</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4 2xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
               {/* 正在进行的任务 */}
               {activeTasks.map((task) => (
                 <div

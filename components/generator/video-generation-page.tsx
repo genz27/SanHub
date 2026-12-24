@@ -8,7 +8,6 @@ import {
   Sparkles,
   Loader2,
   AlertCircle,
-  Dices,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/toaster';
@@ -18,7 +17,6 @@ import { InlineToggle } from '@/components/generator/inline-toggle';
 import { OptionChipGroup } from '@/components/generator/option-chip-group';
 import { ReferenceImageInput } from '@/components/generator/reference-image-input';
 import type { Task } from '@/components/generator/result-gallery';
-import { useSiteConfig } from '@/components/providers/site-config-provider';
 import type { Generation, SafeVideoModel, DailyLimitConfig } from '@/types';
 import type { ReusableImageReference } from '@/lib/generation-reference';
 import { fetchGenerationFeed } from '@/lib/generation-feed';
@@ -68,7 +66,6 @@ export function VideoGenerationView({
   isActive = true,
 }: VideoGenerationPageProps = {}) {
   const { update } = useSession();
-  const siteConfig = useSiteConfig();
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const filesRef = useRef<Array<{ file: File; preview: string }>>([]);
   const refreshGenerationFeedRef = useRef<(includeUsage?: boolean) => Promise<void>>(async () => {});
@@ -616,11 +613,6 @@ export function VideoGenerationView({
     return `sora2-${ratio}-${dur}`;
   };
 
-  const getSubmissionFailureMessage = (result: PromiseRejectedResult) => {
-    return result.reason instanceof Error ? result.reason.message : '生成失败';
-  };
-
-  // 单次提交任务的核心函数
   const submitSingleTask = async (
     taskPrompt: string,
     modelId: string,
@@ -701,72 +693,6 @@ export function VideoGenerationView({
 
       // 更新今日使用量
       setDailyUsage(prev => ({ ...prev, videoCount: prev.videoCount + 1 }));
-
-      // 清空输入（如果勾选了保留提示词则不清空）
-      if (!keepPrompt) {
-        setPrompt('');
-        clearFiles();
-        setActiveExternalReference(null);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '生成失败');
-    } finally {
-      submissionLockRef.current = false;
-      setSubmitting(false);
-      setCompressing(false);
-    }
-  };
-
-  // 抽卡模式：连续提交3个相同任务
-  const handleGachaMode = async () => {
-    if (submissionLockRef.current) return;
-
-    const validationError = validateInput();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-
-    submissionLockRef.current = true;
-    setError('');
-    setSubmitting(true);
-
-    const taskPrompt = buildPrompt();
-
-    try {
-      // 处理图片压缩 (只执行一次)
-      const taskFiles = await compressFilesIfNeeded();
-      const results = await Promise.allSettled(
-        Array.from({ length: 3 }, () =>
-          submitSingleTask(taskPrompt, selectedModelId, {
-            aspectRatio,
-            duration,
-            files: taskFiles,
-            referenceImageUrl: activeExternalReference?.sourceUrl,
-          })
-        )
-      );
-      const successfulCount = results.filter((result) => result.status === 'fulfilled').length;
-      const failedResult = results.find(
-        (result): result is PromiseRejectedResult => result.status === 'rejected'
-      );
-
-      if (successfulCount === 0) {
-        throw new Error(failedResult ? getSubmissionFailureMessage(failedResult) : '生成失败');
-      }
-
-      // 更新今日使用量
-      setDailyUsage(prev => ({ ...prev, videoCount: prev.videoCount + successfulCount }));
-
-      toast({
-        title: successfulCount === 3 ? '已提交 3 个任务' : `已提交 ${successfulCount} / 3 个任务`,
-        description:
-          successfulCount === 3
-            ? '抽卡模式启动，等待结果中...'
-            : failedResult
-              ? getSubmissionFailureMessage(failedResult)
-              : '部分任务提交失败，请稍后重试',
-      });
 
       // 清空输入（如果勾选了保留提示词则不清空）
       if (!keepPrompt) {
@@ -943,23 +869,6 @@ export function VideoGenerationView({
             )}
 
             <div className="ml-auto flex items-center gap-2">
-              {siteConfig.gachaEnabled && (
-                <button
-                  onClick={handleGachaMode}
-                  disabled={submitting || compressing || hasChinese}
-                  className={cn(
-                    'inline-flex h-9 items-center gap-2 rounded-lg border px-3.5 text-xs font-medium transition-all',
-                    submitting || compressing || hasChinese
-                      ? 'cursor-not-allowed border-border/70 bg-card/50 text-foreground/40'
-                      : 'border-amber-500/30 bg-amber-500/12 text-amber-200 hover:bg-amber-500/18'
-                  )}
-                  title="一次性提交 3 个相同参数的视频任务"
-                >
-                  <Dices className="h-4 w-4" />
-                  <span>抽卡 x3</span>
-                </button>
-              )}
-
               <button
                 onClick={handleGenerate}
                 disabled={submitting || compressing || hasChinese}

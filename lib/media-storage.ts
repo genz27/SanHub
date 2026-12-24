@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 import { promises as fsp } from 'fs';
 import path from 'path';
-import { fetchWithRetry } from './http-retry';
+import { fetchExternalBuffer, readResponseBuffer } from './safe-fetch';
 
 type PicuiModule = typeof import('./picui');
 
@@ -79,35 +79,10 @@ function filenameFromUrl(id: string, mediaUrl: string, mimeType: string): string
 }
 
 async function downloadRemoteMedia(mediaUrl: string): Promise<{ buffer: Buffer; mimeType: string }> {
-  const response = await fetchWithRetry(fetch, mediaUrl, () => ({
-    method: 'GET',
-    headers: {
-      Accept: 'image/*,video/*,*/*',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-    },
-  }), {
-    attempts: 4,
-    baseDelayMs: 500,
-    maxDelayMs: 6000,
+  const { buffer, contentType } = await fetchExternalBuffer(mediaUrl, {
+    maxBytes: MAX_REMOTE_MEDIA_BYTES, timeoutMs: 120000, headers: { Accept: 'image/*,video/*' },
   });
-
-  if (!response.ok) {
-    const details = await response.text().catch(() => '');
-    throw new Error(`remote media download failed (${response.status})${details ? `: ${details.slice(0, 200)}` : ''}`);
-  }
-
-  const contentLength = Number(response.headers.get('content-length') || 0);
-  if (contentLength > MAX_REMOTE_MEDIA_BYTES) {
-    throw new Error(`remote media exceeds cache limit: ${contentLength} bytes`);
-  }
-
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  if (buffer.length > MAX_REMOTE_MEDIA_BYTES) {
-    throw new Error(`remote media exceeds cache limit: ${buffer.length} bytes`);
-  }
-
-  const mimeType = response.headers.get('content-type')?.split(';')[0]?.trim() || 'application/octet-stream';
+  const mimeType = contentType.split(';')[0]?.trim() || 'application/octet-stream';
   return { buffer, mimeType };
 }
 
@@ -186,7 +161,7 @@ export async function saveMediaAsync(
         { publicBaseUrl: options.publicBaseUrl }
       );
       if (uploadedUrl) {
-        console.log(`[MediaStorage] Cached remote media to bucket: ${uploadedUrl}`);
+        console.log('[MediaStorage] Cached media to bucket', id);
         return uploadedUrl;
       }
     } catch (error) {
@@ -208,7 +183,7 @@ export async function saveMediaAsync(
       const filename = options.filename || `${id}.${getExtension(parsed?.mimeType || 'image/jpeg')}`;
       const picuiUrl = await uploadToPicUI(dataUrl, filename, { publicBaseUrl: options.publicBaseUrl });
       if (picuiUrl) {
-        console.log(`[MediaStorage] Uploaded to remote bucket: ${picuiUrl}`);
+        console.log('[MediaStorage] Uploaded to bucket', id);
         return picuiUrl;
       }
     } catch (error) {
@@ -221,4 +196,44 @@ export async function saveMediaAsync(
 
   // 回退到本地文件存储
   return await saveMediaToFile(id, dataUrl);
+}
+
+export async function saveVideoResponse(id: string, response: Response, publicBaseUrl: string) {
+  const contentType = response.headers.get('content-type')?.split(';')[0];
+  if (!response.body || (contentType && !['video/mp4', 'application/octet-stream'].includes(contentType))) {
+    await response.body?.cancel();
+    throw new Error('Invalid MP4 response');
+  }
+  const { resolveDefaultImageBucket, uploadBufferToImageBucket } = await loadPicui();
+  const filename = id + '-' + crypto.randomUUID() + '.mp4';
+  if (await resolveDefaultImageBucket() || process.env.MEDIA_FILE_STORAGE === 'false') {
+    const buffer = await readResponseBuffer(response, MAX_REMOTE_MEDIA_BYTES);
+    if (!buffer.length || buffer.length > MAX_REMOTE_MEDIA_BYTES) throw new Error('Invalid video size');
+    const url = await uploadBufferToImageBucket(buffer, 'video/mp4', filename, { publicBaseUrl });
+    return url || 'data:video/mp4;base64,' + buffer.toString('base64');
+  }
+
+  await ensureMediaDir();
+  const file = await fsp.open(path.join(MEDIA_DIR, filename), 'wx');
+  const reader = response.body.getReader();
+  let bytes = 0;
+  let complete = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.length;
+      if (bytes > MAX_REMOTE_MEDIA_BYTES) throw new Error('Video exceeds storage limit');
+      await file.writeFile(value);
+    }
+    if (!bytes) throw new Error('Empty video');
+    complete = true;
+    return 'file:' + filename;
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    await file.close();
+    if (!complete) await fsp.unlink(path.join(MEDIA_DIR, filename)).catch(() => {});
+  }
 }

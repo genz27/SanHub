@@ -1,5 +1,5 @@
 import type { Generation } from '@/types';
-import { cache, CacheKeys } from '../cache';
+import { cache, CacheKeys, invalidateUserCache } from '../cache';
 import { getAdapter } from './connection';
 import { invalidateGenerationLookups } from './generation-cache';
 import { ensureDatabase } from './ready';
@@ -21,6 +21,7 @@ function invalidateGenerationWriteCaches(
     return;
   }
 
+  cache.delete('status:video:' + userId);
   cache.deleteByPrefix(`${CacheKeys.PENDING_GENERATIONS}${userId}:`);
   if (!settled) {
     return;
@@ -35,7 +36,7 @@ export async function updateGeneration(
   id: string,
   updates: Partial<Pick<Generation, 'status' | 'resultUrl' | 'errorMessage' | 'params' | 'balancePrecharged' | 'balanceRefunded'>>,
   userId?: string
-): Promise<void> {
+): Promise<boolean> {
   await ensureDatabase();
   const db = getAdapter();
 
@@ -67,17 +68,27 @@ export async function updateGeneration(
     values.push(updates.errorMessage);
   }
 
+  const guards = ['id = ?'];
   values.push(id);
-  await db.execute(
-    `UPDATE generations SET ${fields.join(', ')} WHERE id = ?`,
+  if (userId) {
+    guards.push('user_id = ?');
+    values.push(userId);
+  }
+  if (updates.status) {
+    guards.push(updates.status === 'processing' ? "status = 'pending'" : "status IN ('pending', 'processing')");
+  }
+  const [result] = await db.execute(
+    `UPDATE generations SET ${fields.join(', ')} WHERE ${guards.join(' AND ')}`,
     values
   );
+  if (!(result as { affectedRows: number }).affectedRows) return false;
 
   if (updates.status !== undefined) {
     invalidateGenerationWriteCaches(id, userId, updates.status);
   } else if (updates.resultUrl !== undefined || updates.params !== undefined) {
     invalidateGenerationLookups([id]);
   }
+  return true;
 }
 
 export async function updateGenerationProgress(id: string, progress: number): Promise<void> {
@@ -85,53 +96,53 @@ export async function updateGenerationProgress(id: string, progress: number): Pr
   const db = getAdapter();
   const safeProgress = Math.max(0, Math.min(100, Number(progress) || 0));
 
-  await db.execute(
+  const [result] = await db.execute(
     `UPDATE generations
      SET params = COALESCE(
            JSON_SET(COALESCE(NULLIF(params, ''), '{}'), '$.progress', ?),
            params
          ),
          updated_at = ?
-     WHERE id = ?`,
-    [safeProgress, Date.now(), id]
+     WHERE id = ? AND status = 'processing'
+       AND COALESCE(JSON_EXTRACT(params, '$.progress'), 0) < ?`,
+    [safeProgress, Date.now(), id, safeProgress]
   );
 
-  invalidateGenerationLookups([id]);
+  if ((result as { affectedRows: number }).affectedRows) invalidateGenerationLookups([id]);
 }
 
-export async function refundGenerationBalance(
-  generationId: string,
+export async function failOrCancelGeneration(
+  id: string,
   userId: string,
-  cost: number
+  cost: number,
+  status: 'failed' | 'cancelled',
+  message?: string
 ): Promise<boolean> {
   await ensureDatabase();
-  const db = getAdapter();
-
-  const safeCost = Number(cost);
+  if (!Number.isSafeInteger(cost) || cost < 0) throw new Error('Invalid generation cost');
   const now = Date.now();
-
-  const [markResult] = await db.execute(
-    'UPDATE generations SET balance_refunded = 1, updated_at = ? WHERE id = ? AND user_id = ? AND balance_precharged = 1 AND balance_refunded = 0',
-    [now, generationId, userId]
-  );
-
-  if (!(markResult as any).affectedRows) {
-    return false;
-  }
-
-  if (!Number.isFinite(safeCost) || safeCost <= 0) {
-    return true;
-  }
-
+  const stale = 'Generation already settled';
   try {
-    const { updateUserBalance } = await import('./user-balance');
-    await updateUserBalance(userId, safeCost, 'strict');
-    return true;
+    // Match admission lock order. A stale task rolls back the provisional credit.
+    await getAdapter().writeAtomically([
+      {
+        sql: 'UPDATE users SET balance = balance + ?, updated_at = ? WHERE id = ?',
+        params: [cost, now, userId],
+        requireChange: 'Refund user not found',
+      },
+      {
+        sql: `UPDATE generations SET status = ?, error_message = ?, balance_refunded = 1, updated_at = ?
+              WHERE id = ? AND user_id = ? AND status IN ('pending', 'processing')
+              AND cost = ? AND balance_precharged = 1 AND balance_refunded = 0`,
+        params: [status, message ?? null, now, id, userId, cost],
+        requireChange: stale,
+      },
+    ]);
   } catch (error) {
-    await db.execute(
-      'UPDATE generations SET balance_refunded = 0, updated_at = ? WHERE id = ? AND user_id = ?',
-      [Date.now(), generationId, userId]
-    ).catch(() => {});
+    if (error instanceof Error && error.message === stale) return false;
     throw error;
   }
+  invalidateUserCache(userId);
+  invalidateGenerationWriteCaches(id, userId, status);
+  return true;
 }

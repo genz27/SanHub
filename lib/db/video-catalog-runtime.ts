@@ -3,6 +3,7 @@ import { getAdapter } from './connection';
 import {
   parseVideoConfigObject,
   parseVideoDurations,
+  parseVideoAspectRatios,
   parseVideoFeatures,
 } from './video-catalog-parse';
 import { ensureDatabase } from './ready';
@@ -20,7 +21,7 @@ export async function getVideoModelWithChannel(modelId: string): Promise<{
 
     const [rows] = await db.execute(
       `SELECT
-         m.id, m.channel_id, m.api_model,
+         m.id, m.channel_id, m.api_model, m.name, m.features, m.aspect_ratios,
          m.base_url AS model_base_url, m.api_key AS model_api_key,
          m.durations, m.video_config_object,
          m.default_aspect_ratio, m.default_duration, m.enabled,
@@ -38,13 +39,13 @@ export async function getVideoModelWithChannel(modelId: string): Promise<{
     const model: VideoModel = {
       id: row.id,
       channelId: row.channel_id,
-      name: '',
+      name: row.name,
       description: '',
       apiModel: row.api_model,
       baseUrl: row.model_base_url || undefined,
       apiKey: row.model_api_key || undefined,
-      features: parseVideoFeatures(null),
-      aspectRatios: [],
+      features: parseVideoFeatures(row.features),
+      aspectRatios: parseVideoAspectRatios(row.aspect_ratios),
       durations: parseVideoDurations(row.durations),
       defaultAspectRatio: row.default_aspect_ratio || 'landscape',
       defaultDuration: row.default_duration || '8s',

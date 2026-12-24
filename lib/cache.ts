@@ -9,7 +9,9 @@ interface CacheEntry<T> {
 
 function prefixBucket(key: string): string {
   const colon = key.indexOf(':');
-  return colon === -1 ? key : key.slice(0, colon + 1);
+  if (colon === -1) return key;
+  const scope = key.indexOf(':', colon + 1);
+  return key.slice(0, (scope === -1 ? colon : scope) + 1);
 }
 
 class MemoryCache {
@@ -44,6 +46,7 @@ class MemoryCache {
 
   private evict(key: string): void {
     this.cache.delete(key);
+    inflight.delete(key);
     this.forget(key);
   }
 
@@ -51,12 +54,13 @@ class MemoryCache {
     const keys = this.keysByBucket.get(bucket);
     if (!keys) return;
 
-    for (const key of Array.from(keys)) {
+    keys.forEach(key => {
       if (key.startsWith(prefix)) {
         this.cache.delete(key);
+        inflight.delete(key);
         keys.delete(key);
       }
-    }
+    });
 
     if (keys.size === 0) {
       this.keysByBucket.delete(bucket);
@@ -84,22 +88,32 @@ class MemoryCache {
   }
 
   delete(key: string): void {
-    if (!this.cache.has(key)) return;
     this.evict(key);
   }
 
-  // Bucket by the first `segment:` so user-scoped writes do not scan catalogs,
-  // status/media keys, or other users. Bare prefixes (system_config) also
-  // drop the exact key plus `prefix:*`.
+  track(key: string): void {
+    this.remember(key);
+  }
+
+  untrack(key: string): void {
+    if (!this.cache.has(key)) this.forget(key);
+  }
+
+  // Scope hot invalidations by both namespace and owner. Catalog writes
+  // invalidate the entire namespace, including pending reads.
   deleteByPrefix(prefix: string): void {
-    const colon = prefix.indexOf(':');
-    if (colon === -1) {
+    if (!prefix.includes(':')) {
       this.delete(prefix);
-      this.deleteMatching(`${prefix}:`, prefix);
+      prefix += ':';
+    }
+    const bucket = prefixBucket(prefix);
+    if (bucket.indexOf(':') !== bucket.lastIndexOf(':')) {
+      this.deleteMatching(bucket, prefix);
       return;
     }
-
-    this.deleteMatching(prefix.slice(0, colon + 1), prefix);
+    this.keysByBucket.forEach((_, name) => {
+      if (name.startsWith(bucket)) this.deleteMatching(name, prefix);
+    });
   }
 
   private cleanup(): void {
@@ -180,19 +194,23 @@ export async function withCache<T>(
   const request = fn()
     .then((result) => {
       // cache.get treats null as a miss, so storing null only pollutes the map.
-      if (result !== null) {
+      if (result !== null && inflight.get(key) === request) {
         const ttl =
           typeof ttlSeconds === 'function'
             ? ttlSeconds(result as NonNullable<T>)
             : ttlSeconds;
-        cache.set(key, result, ttl);
+        if (ttl > 0) cache.set(key, result, ttl);
       }
       return result;
     })
     .finally(() => {
-      inflight.delete(key);
+      if (inflight.get(key) === request) {
+        inflight.delete(key);
+        cache.untrack(key);
+      }
     });
 
+  cache.track(key);
   inflight.set(key, request);
   return request;
 }

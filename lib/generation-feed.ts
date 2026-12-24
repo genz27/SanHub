@@ -31,7 +31,7 @@ export async function fetchGenerationFeed(
     params.set('includeUsage', 'true');
   }
   const response = await fetch(`/api/user/history?${params.toString()}`, {
-    cache: 'no-store',
+    cache: 'no-store', signal: AbortSignal.timeout(20000),
   });
   const payload = await parseJsonResponse(response);
 

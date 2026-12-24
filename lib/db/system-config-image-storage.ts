@@ -65,7 +65,7 @@ function buildLegacyPicuiBucket(
   baseUrl: string,
   apiKey: string
 ): ImageBucketConfig | null {
-  if (!baseUrl && !apiKey) return null;
+  if (!baseUrl.trim() || !apiKey.trim()) return null;
 
   return {
     id: LEGACY_IMAGE_BUCKET_ID,

@@ -1,18 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { getSafeVideoModels } from '@/lib/db/video-catalog';
 
 export const dynamic = 'force-dynamic';
-
-function loadVideoCatalog(fields: string | null) {
-  if (fields === 'badges') {
-    return import('@/lib/db/video-catalog-badges').then((mod) => mod.getSafeVideoModelBadges());
-  }
-  if (fields === 'workspace') {
-    return import('@/lib/db/video-catalog-workspace').then((mod) => mod.getSafeVideoModelsWorkspace());
-  }
-  return import('@/lib/db/video-catalog').then((mod) => mod.getSafeVideoModels(true));
-}
 
 // GET - 获取可用的视频模型列表（不含敏感信息）
 export async function GET(request: NextRequest) {
@@ -20,7 +11,7 @@ export async function GET(request: NextRequest) {
     const fields = request.nextUrl.searchParams.get('fields');
     const [session, models] = await Promise.all([
       getServerSession(authOptions),
-      loadVideoCatalog(fields),
+      getSafeVideoModels(true),
     ]);
     if (!session?.user) {
       return NextResponse.json({ error: '请先登录' }, {
@@ -32,7 +23,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        models,
+        models: fields === 'badges'
+          ? models.map(({ id, name, apiModel, channelType }) => ({ id, name, apiModel, channelType }))
+          : models,
       },
     }, {
       headers: { 'Cache-Control': 'private, max-age=60' },

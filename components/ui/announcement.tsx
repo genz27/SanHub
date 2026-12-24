@@ -32,7 +32,9 @@ export function AnnouncementBanner() {
       }
     };
 
-    fetchAnnouncement();
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) void fetchAnnouncement(); });
+    return () => { cancelled = true; };
   }, []);
 
   const handleDismiss = () => {

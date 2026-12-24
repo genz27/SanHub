@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { signOut } from 'next-auth/react';
-import { LogOut, History, Shield, LayoutGrid, Sparkles, User } from 'lucide-react';
+import { signOut, useSession } from 'next-auth/react';
+import { LogOut, History, Shield, Sparkles, User } from 'lucide-react';
 import type { SafeUser } from '@/types';
 import { cn } from '@/lib/utils';
 import { useSiteConfig } from '@/components/providers/site-config-provider';
@@ -13,7 +13,6 @@ interface HeaderProps {
 }
 
 const mobileNavItems = [
-  { href: '/square', icon: LayoutGrid, label: '广场' },
   { href: '/create', icon: Sparkles, label: '创作' },
   { href: '/history', icon: History, label: '历史' },
   { href: '/settings', icon: User, label: '我的' },
@@ -22,11 +21,8 @@ const mobileNavItems = [
 export function Header({ user }: HeaderProps) {
   const pathname = usePathname();
   const siteConfig = useSiteConfig();
+  const { data: session } = useSession();
   const isAdmin = user.role === 'admin' || user.role === 'moderator';
-  const visibleMobileNavItems = mobileNavItems.filter(
-    (item) => item.href !== '/square' || siteConfig.squareEnabled
-  );
-
   return (
     <>
       <header className="fixed top-0 left-0 right-0 h-14 bg-background border-b border-border z-50">
@@ -35,10 +31,13 @@ export function Header({ user }: HeaderProps) {
             <div className="w-6 h-6 rounded-md bg-foreground text-background flex items-center justify-center text-[11px] font-semibold">
               {siteConfig.siteName.slice(0, 1)}
             </div>
-            <span className="text-sm font-medium tracking-tight">{siteConfig.siteName}</span>
+            <span className="max-w-[36vw] truncate text-sm font-medium tracking-tight">{siteConfig.siteName}</span>
           </Link>
 
           <div className="flex items-center gap-1">
+            <Link href="/settings" className="mr-1 whitespace-nowrap text-xs tabular-nums text-muted-foreground hover:text-foreground">
+              {(session?.user.balance ?? user.balance).toLocaleString('zh-CN')} 积分
+            </Link>
             {isAdmin && (
               <Link
                 href="/admin"
@@ -67,7 +66,7 @@ export function Header({ user }: HeaderProps) {
 
       <div className="lg:hidden fixed bottom-4 left-0 right-0 z-50 px-4 flex justify-center">
         <nav className="w-full max-w-sm bg-card border border-border rounded-lg px-2 py-1.5 flex justify-around items-center">
-          {visibleMobileNavItems.map((item) => {
+          {mobileNavItems.map((item) => {
             const isCreateEntry = item.href === '/create';
             const isActive = isCreateEntry
               ? pathname === '/create' || pathname === '/image' || pathname === '/video'

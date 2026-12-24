@@ -1,0 +1,140 @@
+import { apiBase, supportsProvider, type MediaKind } from './media-providers';
+import { fetchWithRetry } from './http-retry';
+import { getNextApiKey } from './image-generator-shared';
+
+type Connection = { id: string; type: string; baseUrl: string; apiKey: string };
+
+export function nativeApi(channel: Connection, kind: MediaKind) {
+  const { type } = channel;
+  if (!supportsProvider(type, kind)) throw new Error('Unsupported media provider');
+  const base = apiBase(type, channel.baseUrl);
+  const keys = channel.apiKey.split(',').map(value => value.trim()).filter(Boolean);
+  const key = keys.length === 1 ? keys[0] : getNextApiKey(channel.apiKey, channel.id);
+  const headers: Record<string, string> = type === 'gemini'
+    ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key };
+
+  async function send(url: string, body?: object, readOnly = false) {
+    if (new URL(url).origin !== new URL(base).origin) throw new Error('Invalid provider origin');
+    const form = body instanceof FormData;
+    const init = (): RequestInit => ({
+      method: body ? 'POST' : 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout((body && !readOnly) || url.endsWith('/content') ? 300000 : 30000),
+      headers: {
+        ...headers,
+        ...(type === 'modelscope' ? body
+          ? { 'X-ModelScope-Async-Mode': 'true' }
+          : url.includes('/tasks/') ? { 'X-ModelScope-Task-Type': 'image_generation' } : {} : {}),
+        ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+        ...(type === 'gemini' && url.includes('/interactions') ? { 'Api-Revision': '2026-05-20' } : {}),
+      },
+      body: form ? body : body ? JSON.stringify(body) : undefined,
+    });
+    // Never replay creation after an ambiguous timeout or a failed status read.
+    const response = await fetchWithRetry(fetch, url, init, { attempts: body && !readOnly ? 1 : 3 });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(type + ' API HTTP ' + response.status);
+    }
+    return response;
+  }
+
+  async function json(url: string, body?: object, readOnly = false) {
+    return (await send(url, body, readOnly)).json();
+  }
+  return { type, base, send, json };
+}
+
+export type NativeApi = ReturnType<typeof nativeApi>;
+
+export async function listProviderModels(channel: Connection, kind: MediaKind): Promise<string[]> {
+  const keys = Array.from(new Set(channel.apiKey.split(',').map(key => key.trim()).filter(Boolean)));
+  if (!keys.length) throw new Error('Missing API Key');
+  const all = new Set<string>();
+  for (const apiKey of keys) {
+    const api = nativeApi({ ...channel, apiKey }, kind);
+    for (const id of await listAccountModels(api)) all.add(id);
+  }
+  return Array.from(all);
+}
+
+async function listAccountModels(api: NativeApi) {
+  const cloud = api.type === 'vertex';
+  const google = api.type === 'gemini' || cloud;
+  const root = cloud
+    ? api.base.replace(/\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+$/, '/v1beta1/publishers/google')
+    : api.base;
+  const url = new URL(root + '/models');
+  if (google) url.searchParams.set('pageSize', '100');
+  const seen = new Set<string>();
+  const ids = new Set<string>();
+  for (;;) {
+    const data = await api.json(url.href);
+    const models = cloud ? data.publisherModels : google ? data.models : data.data;
+    if (!Array.isArray(models)) throw new Error('Invalid model list response');
+    for (const model of models) {
+      const raw = google ? model?.name : model?.id;
+      if (typeof raw !== 'string') continue;
+      const id = google ? raw.replace(/^(?:publishers\/google\/)?models\//, '') : raw;
+      if (id.trim()) ids.add(id);
+    }
+    const next = google && data.nextPageToken;
+    if (!next) break;
+    if (seen.has(next) || seen.size >= 100) throw new Error('Invalid model pagination');
+    seen.add(next);
+    url.searchParams.set('pageToken', next);
+  }
+  return Array.from(ids);
+}
+
+type Image = { mimeType: string; data: string };
+
+export function imageBytes(image: Image) {
+  return image.data.replace(/^data:[^;]+;base64,/, '');
+}
+
+export function imageUrl(image: Image) {
+  return 'data:' + image.mimeType + ';base64,' + imageBytes(image);
+}
+
+export function appendImage(form: FormData, field: string, image: Image) {
+  const bytes = Buffer.from(imageBytes(image), 'base64');
+  form.append(field, new Blob([bytes], { type: image.mimeType }), 'reference.' + image.mimeType.split('/')[1]);
+}
+
+export async function waitForMedia(read: () => Promise<string | undefined>) {
+  const deadline = Date.now() + 15 * 60 * 1000;
+  let delay = 1500;
+  while (Date.now() < deadline) {
+    const url = await read();
+    if (url) return url;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    delay = Math.min(6000, delay * 1.5);
+  }
+  throw new Error('Media generation timed out');
+}
+
+export async function googleInteraction(
+  api: NativeApi, model: string, prompt: string, images: Image[], format: { type: MediaKind } & Record<string, unknown>
+) {
+  const url = api.base.replace('/v1/projects/', '/v1beta1/projects/') + '/interactions';
+  const input = [
+    { type: 'text', text: prompt },
+    ...images.map(image => ({ type: 'image', mime_type: image.mimeType, data: imageBytes(image) })),
+  ];
+  const job = await api.json(url, { model, input, response_format: format });
+  let first = true;
+  return waitForMedia(async () => {
+    const data = first ? job : await api.json(url + '/' + encodeURIComponent(job.id));
+    first = false;
+    if (['in_progress', 'queued'].includes(data.status) && job.id) return;
+    if (data.status !== 'completed') throw new Error('Google interaction failed');
+    for (const step of data.steps ?? []) {
+      if (step.type !== 'model_output') continue;
+      const output = step.content?.find((part: { type: string }) => part.type === format.type);
+      if (output?.data) return 'data:' + output.mime_type + ';base64,' + output.data;
+    }
+    throw new Error('Missing Google media output');
+  });
+}

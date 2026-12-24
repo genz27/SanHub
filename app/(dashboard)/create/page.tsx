@@ -1,251 +1,59 @@
-'use client';
+import { getServerSession } from 'next-auth';
+import { redirect } from 'next/navigation';
+import { authOptions } from '@/lib/auth';
+import { getSafeImageModels } from '@/lib/db/image-catalog';
+import { getSafeVideoModels } from '@/lib/db/video-catalog';
+import { getPendingGenerations, getUserGenerations } from '@/lib/db/generation-list-reads';
+import { getVideoProxyConfig } from '@/lib/db/system-config-video-proxy';
+import { withClientMediaUrl } from '@/lib/client-media-url';
+import { rewriteOpenAIVideoUrl } from '@/lib/video-proxy-url';
+import { buildTaskFromGeneration } from '@/lib/generation-state';
+import type { MediaKind } from '@/lib/media-providers';
+import { MediaStudio } from '@/components/generator/media-studio';
 
-import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Image as ImageIcon, Video } from 'lucide-react';
-import type { Generation } from '@/types';
-import {
-  buildReusableImageReference,
-  buildReusableImageReferenceFromId,
-  type ReusableImageReference,
-} from '@/lib/generation-reference';
-import { cn } from '@/lib/utils';
-
-type CreateMode = 'image' | 'video';
-
-const CreatePanelFallback = () => (
-  <div className="surface flex h-full min-h-[24rem] items-center justify-center text-sm text-foreground/50">
-    正在加载创作面板...
-  </div>
-);
-
-const ImageGenerationPage = dynamic(
-  () => import('@/components/generator/image-generation-page').then((mod) => mod.ImageGenerationPage),
-  {
-    ssr: false,
-    loading: CreatePanelFallback,
-  }
-);
-
-const VideoGenerationView = dynamic(
-  () => import('@/components/generator/video-generation-page').then((mod) => mod.VideoGenerationView),
-  {
-    ssr: false,
-    loading: CreatePanelFallback,
-  }
-);
-
-const CREATE_TABS: Array<{
-  id: CreateMode;
-  label: string;
-  description: string;
-  icon: typeof ImageIcon;
-}> = [
-  {
-    id: 'image',
-    label: '图片创作',
-    description: '文生图与图生图',
-    icon: ImageIcon,
-  },
-  {
-    id: 'video',
-    label: '视频创作',
-    description: '视频生成',
-    icon: Video,
-  },
-];
-
-function normalizeMode(value: string | null): CreateMode {
-  return value === 'video' ? 'video' : 'image';
+async function initialFeed(userId: string, kind: MediaKind) {
+  const [recent, pending, proxy] = await Promise.all([
+    getUserGenerations(userId, 24, 0, { kind, status: 'feed' }),
+    getPendingGenerations(userId, 200, { kind }),
+    kind === 'video' ? getVideoProxyConfig() : null,
+  ]);
+  const completed = recent.filter(g => g.status === 'completed').map(g => {
+    const media = withClientMediaUrl(g);
+    return proxy ? { ...media, resultUrl: rewriteOpenAIVideoUrl(media.resultUrl, proxy) } : media;
+  });
+  const tasks = [...pending, ...recent.filter(g => g.status === 'failed')].map(buildTaskFromGeneration);
+  return { kind, completed, tasks };
 }
 
-function buildReferenceFromQuery(referenceId: string | null): ReusableImageReference | null {
-  if (!referenceId) return null;
-  return buildReusableImageReferenceFromId(referenceId);
-}
-
-function CreateModeSwitcher({
-  mode,
-  onChange,
-}: {
-  mode: CreateMode;
-  onChange: (mode: CreateMode) => void;
-}) {
-  return (
-    <div className="relative inline-flex w-full items-center rounded-lg border border-white/10 bg-white/[0.03] p-1 sm:w-auto">
-      {CREATE_TABS.map((tab) => {
-        const isActive = mode === tab.id;
-
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => onChange(tab.id)}
-            className={cn(
-              'relative flex h-8 min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-3 text-xs font-medium sm:min-w-[120px]',
-              isActive
-                ? 'bg-foreground text-background shadow-sm'
-                : 'text-muted-foreground hover:bg-white/[0.04] hover:text-foreground'
-            )}
-          >
-            <tab.icon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{tab.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export default function CreatePage() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const searchParamsString = searchParams.toString();
-
-  const initialMode = normalizeMode(searchParams.get('mode'));
-  const initialReferenceId = searchParams.get('referenceId');
-  const mode = initialMode;
-  const [imageReference, setImageReference] = useState<ReusableImageReference | null>(() =>
-    initialMode === 'image' ? buildReferenceFromQuery(initialReferenceId) : null
-  );
-  const [videoReference, setVideoReference] = useState<ReusableImageReference | null>(() =>
-    initialMode === 'video' ? buildReferenceFromQuery(initialReferenceId) : null
-  );
-
-  const activeReferenceId =
-    mode === 'image' ? imageReference?.generationId ?? null : videoReference?.generationId ?? null;
-
-  useEffect(() => {
-    const params = new URLSearchParams(searchParamsString);
-    const nextReferenceId = params.get('referenceId');
-
-    if (mode === 'image') {
-      setImageReference((current) => {
-        if (!nextReferenceId) {
-          return current ? null : current;
-        }
-
-        return current?.generationId === nextReferenceId
-          ? current
-          : buildReusableImageReferenceFromId(nextReferenceId);
-      });
-      return;
-    }
-
-    setVideoReference((current) => {
-      if (!nextReferenceId) {
-        return current ? null : current;
-      }
-
-      return current?.generationId === nextReferenceId
-        ? current
-        : buildReusableImageReferenceFromId(nextReferenceId);
-    });
-  }, [mode, searchParamsString]);
-
-  const updateRoute = useCallback(
-    (nextMode: CreateMode, nextReferenceId: string | null) => {
-      const params = new URLSearchParams(searchParamsString);
-      params.set('mode', nextMode);
-
-      if (nextReferenceId) {
-        params.set('referenceId', nextReferenceId);
-      } else {
-        params.delete('referenceId');
-      }
-
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-    },
-    [pathname, router, searchParamsString]
-  );
-
-  useEffect(() => {
-    const params = new URLSearchParams(searchParamsString);
-    const currentMode = params.get('mode');
-    const currentReferenceId = params.get('referenceId');
-
-    if (currentMode === mode && (currentReferenceId ?? null) === activeReferenceId) {
-      return;
-    }
-    updateRoute(mode, activeReferenceId);
-  }, [activeReferenceId, mode, searchParamsString, updateRoute]);
-
-  const handleTabChange = useCallback(
-    (nextMode: CreateMode) => {
-      if (nextMode === mode) {
-        return;
-      }
-
-      const nextReferenceId =
-        nextMode === 'image'
-          ? imageReference?.generationId ?? null
-          : videoReference?.generationId ?? null;
-
-      updateRoute(nextMode, nextReferenceId);
-    },
-    [imageReference?.generationId, mode, updateRoute, videoReference?.generationId]
-  );
-
-  const handleReuseGeneration = useCallback(
-    (generation: Generation, target: 'image' | 'video') => {
-      const reusableReference = buildReusableImageReference(generation);
-      if (!reusableReference) {
-        return;
-      }
-
-      if (target === 'image') {
-        setImageReference(reusableReference);
-        updateRoute('image', reusableReference.generationId);
-        return;
-      }
-
-      setVideoReference(reusableReference);
-      updateRoute('video', reusableReference.generationId);
-    },
-    [updateRoute]
-  );
-
-  const clearReferenceForGeneration = useCallback((generationId: string) => {
-    setImageReference((current) =>
-      current?.generationId === generationId ? null : current
-    );
-    setVideoReference((current) =>
-      current?.generationId === generationId ? null : current
-    );
-  }, []);
-
-  return (
-    <div className="max-w-7xl mx-auto flex h-[calc(100vh-100px)] flex-col">
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <div className={cn('h-full min-h-0')}>
-          {mode === 'image' ? (
-            <ImageGenerationPage
-              embedded
-              isActive
-              createModeSwitcher={
-                <CreateModeSwitcher mode={mode} onChange={handleTabChange} />
-              }
-              externalReference={imageReference}
-              onClearExternalReference={() => setImageReference(null)}
-              onReuseGeneration={handleReuseGeneration}
-              onGenerationDeleted={clearReferenceForGeneration}
-            />
-          ) : (
-            <VideoGenerationView
-              embedded
-              isActive
-              createModeSwitcher={
-                <CreateModeSwitcher mode={mode} onChange={handleTabChange} />
-              }
-              externalReference={videoReference}
-              onExternalReferenceChange={setVideoReference}
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  );
+export default async function CreatePage({ searchParams }: { searchParams: { mode?: string } }) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) redirect('/login');
+  const kind = searchParams.mode === 'video' ? 'video' : 'image';
+  const [images, videos, initial] = await Promise.all([
+    getSafeImageModels(true), getSafeVideoModels(true),
+    initialFeed(session.user.id, kind).catch(error => {
+      console.error('Initial generation feed unavailable', error);
+      return undefined;
+    }),
+  ]);
+  return <MediaStudio
+    initial={initial}
+    images={images.map(m => ({
+      id: m.id, name: m.name, apiModel: m.apiModel, provider: m.channelType,
+      ratios: m.aspectRatios.map(value => ({ value, label: value })),
+      defaultRatio: m.aspectRatios.includes(m.defaultAspectRatio) ? m.defaultAspectRatio : m.aspectRatios[0],
+      sizes: m.imageSizes, defaultSize: m.defaultImageSize && m.imageSizes?.includes(m.defaultImageSize)
+        ? m.defaultImageSize : m.imageSizes?.[0],
+      cost: m.costPerGeneration, reference: m.features.imageToImage,
+      required: m.requiresReferenceImage || !m.features.textToImage,
+    }))}
+    videos={videos.map(m => ({
+      id: m.id, name: m.name, apiModel: m.apiModel, provider: m.channelType,
+      ratios: m.aspectRatios, durations: m.durations,
+      defaultRatio: m.aspectRatios.find(item => item.value === m.defaultAspectRatio)?.value ?? m.aspectRatios[0]?.value,
+      defaultDuration: m.durations.find(item => item.value === m.defaultDuration)?.value ?? m.durations[0]?.value,
+      reference: m.features.imageToVideo,
+      required: !m.features.textToVideo,
+    }))}
+  />;
 }

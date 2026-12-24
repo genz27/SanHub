@@ -1,6 +1,6 @@
 import type { ChannelType, ImageChannel, ImageModel } from '@/types';
 import { getAdapter } from './connection';
-import { parseImageFeatures, parseImageResolutions } from './image-catalog-parse';
+import { parseImageFeatures, parseImageResolutions, parseImageStringArray } from './image-catalog-parse';
 import { ensureDatabase } from './ready';
 import { CacheKeys, CacheTTL, withCache } from '../cache';
 
@@ -18,7 +18,7 @@ export async function getImageModelWithChannel(modelId: string): Promise<{
       `SELECT
          m.id, m.channel_id, m.name, m.api_model,
          m.base_url AS model_base_url, m.api_key AS model_api_key,
-         m.resolutions, m.requires_reference_image, m.allow_empty_prompt,
+         m.features, m.resolutions, m.aspect_ratios, m.image_sizes, m.default_aspect_ratio, m.default_image_size, m.requires_reference_image, m.allow_empty_prompt,
          m.enabled, m.cost_per_generation,
          c.id AS channel_row_id, c.type AS channel_type,
          c.base_url AS channel_base_url, c.api_key AS channel_api_key,
@@ -39,15 +39,17 @@ export async function getImageModelWithChannel(modelId: string): Promise<{
       apiModel: row.api_model,
       baseUrl: row.model_base_url || undefined,
       apiKey: row.model_api_key || undefined,
-      features: parseImageFeatures(null),
-      aspectRatios: [],
+      features: parseImageFeatures(row.features),
+      aspectRatios: parseImageStringArray(row.aspect_ratios),
+      imageSizes: parseImageStringArray(row.image_sizes),
+      defaultImageSize: row.default_image_size || undefined,
       resolutions: parseImageResolutions(row.resolutions),
-      defaultAspectRatio: '1:1',
+      defaultAspectRatio: row.default_aspect_ratio || '1:1',
       requiresReferenceImage: Boolean(row.requires_reference_image),
       allowEmptyPrompt: Boolean(row.allow_empty_prompt),
       highlight: false,
       enabled: Boolean(row.enabled),
-      costPerGeneration: row.cost_per_generation || 10,
+      costPerGeneration: row.cost_per_generation ?? 10,
       sortOrder: 0,
       createdAt: 0,
       updatedAt: 0,

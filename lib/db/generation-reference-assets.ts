@@ -1,8 +1,7 @@
 import type { DatabaseAdapter } from '../db-adapter';
 import { getAdapter } from './connection';
 import { ensureDatabase } from './ready';
-
-const MAX_REFERENCE_ASSET_BYTES = 8 * 1024 * 1024;
+import { MAX_REFERENCE_BYTES } from '../media-input';
 
 export type GenerationReferenceAsset = {
   mimeType: string;
@@ -35,7 +34,6 @@ export async function createGenerationReferenceAssetsTable(db: DatabaseAdapter):
 
 export async function ensureGenerationReferenceAssetsTable(): Promise<void> {
   await ensureDatabase();
-  await createGenerationReferenceAssetsTable(getAdapter());
 }
 
 function asBuffer(value: unknown): Buffer | null {
@@ -59,7 +57,7 @@ export async function putGenerationReferenceAsset(
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     throw new Error('Reference asset is empty');
   }
-  if (buffer.length > MAX_REFERENCE_ASSET_BYTES) {
+  if (buffer.length > MAX_REFERENCE_BYTES) {
     throw new Error('Reference asset is too large');
   }
 

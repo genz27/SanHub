@@ -4,10 +4,6 @@
 
 import { fetchWithRetry } from './http-retry';
 import { createAgentFetch } from './undici-http';
-import {
-  inferImageSizeLabel,
-  resolveGeminiCompatibleImageSize,
-} from './image-sizing';
 import { resolveImageTarget, type ResolutionMap, type ResolvedImageTarget } from './image-target';
 
 export { resolveImageTarget };
@@ -356,58 +352,6 @@ export function buildOpenAIImageInput(
 
   if (refs.length === 0) return undefined;
   return refs.length === 1 ? refs[0] : refs;
-}
-
-export function isGoogleGeminiNativeBaseUrl(baseUrl: string): boolean {
-  return baseUrl.toLowerCase().includes('generativelanguage.googleapis.com');
-}
-
-export function isApi9GeminiCompatibleBaseUrl(baseUrl: string): boolean {
-  const lower = baseUrl.toLowerCase();
-  return lower.includes('api9.de');
-}
-
-export function isGeminiCompatibleImageModel(model: string): boolean {
-  const lower = model.toLowerCase();
-  return lower.includes('gemini') || lower.includes('banana') || lower.includes('nano-banana');
-}
-
-export function normalizeGeminiNativeModel(apiModel: string, baseUrl: string): string {
-  const model = apiModel.trim();
-  const lower = model.toLowerCase();
-  const isGoogleNative = isGoogleGeminiNativeBaseUrl(baseUrl);
-
-  if (!isGoogleNative) {
-    if (/^gemini-3\.0-pro-image-(square|landscape|portrait|four-three|three-four)(-2k|-4k)?$/.test(lower)) {
-      return 'gemini_3.0_pro_image_preview';
-    }
-    return model;
-  }
-
-  if (/^gemini-3\.0-pro-image-(square|landscape|portrait|four-three|three-four)(-2k|-4k)?$/.test(lower)) {
-    return 'gemini-3-pro-image-preview';
-  }
-
-  const aliases: Record<string, string> = {
-    'gemini_3_pro_image_preview': 'gemini-3-pro-image-preview',
-    'gemini_3.0_pro_image_preview': 'gemini-3-pro-image-preview',
-    'gemini-3.0-pro-image-preview': 'gemini-3-pro-image-preview',
-    'nano-banana-pro': 'gemini-3-pro-image-preview',
-    'banana-pro': 'gemini-3-pro-image-preview',
-    'gemini_3.1_flash_image_preview': 'gemini-3.1-flash-image-preview',
-    'nano-banana-2': 'gemini-3.1-flash-image-preview',
-    'banana2': 'gemini-3.1-flash-image-preview',
-    'banana-2': 'gemini-3.1-flash-image-preview',
-  };
-
-  return aliases[lower] || model;
-}
-
-export function inferGeminiImageSize(size?: string): string | undefined {
-  return inferImageSizeLabel(size);
-}
-export function resolveGeminiCompatibleSize(request: ImageGenerateRequest, targetSize?: string): string | undefined {
-  return resolveGeminiCompatibleImageSize(request, targetSize);
 }
 
 export function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {

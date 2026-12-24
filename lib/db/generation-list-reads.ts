@@ -23,17 +23,14 @@ export interface GetUserGenerationsOptions {
 
 function appendGenerationKindFilter(
   kind: UserGenerationKindFilter | undefined,
-  whereClauses: string[],
-  values: any[]
+  whereClauses: string[]
 ): void {
   if (kind === 'video') {
-    whereClauses.push('type LIKE ?');
-    values.push('%video%');
+    whereClauses.push("type = 'sora-video'");
   } else if (kind === 'image') {
-    whereClauses.push('type NOT LIKE ?');
-    whereClauses.push('type <> ?');
-    whereClauses.push('type <> ?');
-    values.push('%video%', 'character-card', 'extract-prompt');
+    whereClauses.push("type IN ('gemini-image', 'gitee-image', 'zimage-image', 'sora-image')");
+  } else {
+    whereClauses.push("type IN ('sora-video', 'gemini-image', 'gitee-image', 'zimage-image', 'sora-image')");
   }
 }
 
@@ -60,7 +57,7 @@ async function loadUserGenerations(
   const whereClauses = ['user_id = ?'];
   const values: any[] = [userId];
 
-  appendGenerationKindFilter(options.kind, whereClauses, values);
+  appendGenerationKindFilter(options.kind, whereClauses);
 
   switch (options.status) {
     case 'active':
@@ -139,11 +136,11 @@ export async function getPendingGenerations(
       const whereClauses = ["user_id = ?", "status IN ('pending', 'processing')"];
       const values: any[] = [userId];
 
-      appendGenerationKindFilter(options.kind, whereClauses, values);
+      appendGenerationKindFilter(options.kind, whereClauses);
 
       const [rows] = await db.execute(
         `SELECT
-           id, type, prompt, status, created_at,
+           id, type, prompt, status, created_at, updated_at,
            JSON_UNQUOTE(JSON_EXTRACT(params, '$.modelId')) AS param_model_id,
            JSON_UNQUOTE(JSON_EXTRACT(params, '$.model')) AS param_model,
            JSON_EXTRACT(params, '$.progress') AS param_progress
@@ -168,7 +165,7 @@ export async function getPendingGenerations(
           cost: 0,
           status: row.status || 'pending',
           createdAt: Number(row.created_at),
-          updatedAt: Number(row.created_at),
+          updatedAt: Number(row.updated_at || row.created_at),
         };
       });
     }

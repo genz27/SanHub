@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { byteRange, streamMediaFile } from '@/lib/media-stream';
 import { getGenerationMedia } from '@/lib/db/generation-lookup-reads';
 
 const MEDIA_CACHE_CONTROL = 'private, max-age=31536000, immutable';
@@ -9,7 +10,7 @@ const MEDIA_REDIRECT_CACHE_CONTROL = 'private, max-age=3600';
 const UNCACHED_RESPONSE_HEADERS = { 'Cache-Control': 'no-store' };
 
 function uncachedResponse(body: string, status: number): NextResponse {
-  return new NextResponse(body, {
+  return new NextResponse(status === 204 ? null : body, {
     status,
     headers: UNCACHED_RESPONSE_HEADERS,
   });
@@ -110,15 +111,9 @@ export async function GET(
     
     // 1. 本地文件存储 (file:xxx.png)
     if (resultUrl.startsWith('file:')) {
-      const { readMediaFile } = await import('@/lib/media-read');
-      const file = await readMediaFile(resultUrl);
-      if (!file) {
-        return uncachedResponse('File not found', 404);
-      }
-      return createMediaResponse(request, file.buffer, file.mimeType, id);
+      return streamMediaFile(request, resultUrl, id);
     }
-    
-    // 2. 外部 URL，代理请求或重定向
+
     if (resultUrl.startsWith('http://') || resultUrl.startsWith('https://')) {
       const origin = new URL(request.url).origin;
       let safeUrl: URL;
@@ -317,12 +312,19 @@ function createMediaResponse(
     });
   }
   
-  // 转换为 Uint8Array 以兼容 NextResponse
-  return new NextResponse(new Uint8Array(buffer), {
-    status: 200,
+  const condition = request.headers.get('if-range');
+  const range = condition && condition !== etag ? null : byteRange(request.headers.get('range'), buffer.length);
+  if (range === false) {
+    return new NextResponse(null, { status: 416, headers: { 'Content-Range': 'bytes */' + buffer.length } });
+  }
+  const data = range ? buffer.subarray(range.start, range.end + 1) : buffer;
+  return new NextResponse(new Uint8Array(data), {
+    status: range ? 206 : 200,
     headers: {
       ...headers,
-      'Content-Length': buffer.length.toString(),
+      'Accept-Ranges': 'bytes',
+      'Content-Length': data.length.toString(),
+      ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${buffer.length}` } : {}),
     },
   });
 }

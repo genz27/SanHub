@@ -1,5 +1,15 @@
+export type WriteStep = {
+  sql: string;
+  params: unknown[];
+  requireChange?: string;
+};
+
+export type MutationResult = { affectedRows: number; insertId?: number | bigint };
+export type QueryResult = [unknown[] | MutationResult, unknown];
+
 export interface DatabaseAdapter {
-  execute(sql: string, params?: unknown[]): Promise<[unknown[], unknown]>;
+  execute(sql: string, params?: unknown[]): Promise<QueryResult>;
+  writeAtomically(steps: WriteStep[]): Promise<number[]>;
   close(): Promise<void>;
 }
 

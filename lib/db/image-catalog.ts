@@ -1,3 +1,4 @@
+import { modelBase, supportsProvider } from '../media-providers';
 import type {
   ChannelType,
   SafeImageModel,
@@ -30,10 +31,12 @@ export async function getSafeImageModels(enabledOnly = false): Promise<SafeImage
       const [rows] = await db.execute(
         `SELECT
            m.id, m.name, m.description, m.api_model,
-           m.features, m.aspect_ratios, m.resolutions, m.image_sizes,
+           m.cost_per_generation, m.features, m.aspect_ratios, m.resolutions, m.image_sizes,
            m.default_aspect_ratio, m.default_image_size,
            m.requires_reference_image, m.allow_empty_prompt, m.highlight,
-           c.type AS channel_type
+           c.type AS channel_type,
+           COALESCE(NULLIF(m.base_url, ''), c.base_url) AS effective_base,
+           CASE WHEN COALESCE(NULLIF(m.api_key, ''), c.api_key, '') = '' THEN 0 ELSE 1 END AS has_key
            ${enabledOnly ? '' : ', m.channel_id, m.enabled'}
          FROM image_models m
          INNER JOIN image_channels c ON c.id = m.channel_id
@@ -41,12 +44,22 @@ export async function getSafeImageModels(enabledOnly = false): Promise<SafeImage
          ORDER BY m.sort_order ASC, m.created_at ASC`
       );
 
-      return (rows as any[]).map((row) => ({
+      return (rows as any[]).filter(row => {
+        if (!enabledOnly) return true;
+        if (!row.has_key) return false;
+        try {
+          modelBase(row.channel_type, 'image', row.effective_base ?? '', row.api_model);
+          return true;
+        } catch {
+          return false;
+        }
+      }).map((row) => ({
         id: row.id,
         channelId: row.channel_id || '',
         channelType: row.channel_type as ChannelType,
         apiModel: row.api_model,
         name: row.name,
+        costPerGeneration: row.cost_per_generation ?? 10,
         description: row.description || '',
         features: parseImageFeatures(row.features),
         aspectRatios: parseImageStringArray(row.aspect_ratios),
@@ -58,7 +71,8 @@ export async function getSafeImageModels(enabledOnly = false): Promise<SafeImage
         allowEmptyPrompt: Boolean(row.allow_empty_prompt),
         highlight: Boolean(row.highlight),
         enabled: enabledOnly ? true : Boolean(row.enabled),
-      }));
+      })).filter(model => supportsProvider(model.channelType, 'image') &&
+        !model.features.upscale && !model.features.matting);
     }
   );
 }

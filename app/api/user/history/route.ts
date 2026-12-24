@@ -69,11 +69,7 @@ export async function GET(request: NextRequest) {
       Math.max(Number.isFinite(parsedPendingLimit) ? parsedPendingLimit : 50, 1),
       200
     );
-    const sessionPromise = getServerSession(authOptions);
-    const configPromise = kind === 'image' ? Promise.resolve(null) : getVideoProxyConfig();
-    const limitsPromise = includeUsage ? getDailyLimitConfig() : Promise.resolve(null);
-
-    const session = await sessionPromise;
+    const session = await getServerSession(authOptions);
     if (!session?.user) {
       return NextResponse.json({ error: '请先登录' }, { status: 401 });
     }
@@ -83,14 +79,14 @@ export async function GET(request: NextRequest) {
         kind,
         status,
       }),
-      configPromise,
+      kind === 'image' ? null : getVideoProxyConfig(),
       includePending
         ? getPendingGenerations(session.user.id, pendingLimit, { kind: pendingKind })
         : Promise.resolve(null),
       includeUsage
         ? Promise.all([
             getUserDailyUsage(session.user.id, usageKind),
-            limitsPromise,
+            getDailyLimitConfig(),
           ]).then(([usage, limits]) => ({ usage, limits }))
         : Promise.resolve(null),
     ]);

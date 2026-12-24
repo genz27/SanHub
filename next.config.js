@@ -49,6 +49,11 @@ const nextConfig = {
 
   async redirects() {
     return [
+      ...['/workspace/:path*', '/square/:path*', '/gallery'].map(source => ({
+        source, destination: '/create', permanent: false,
+      })),
+      { source: '/admin/models', destination: '/admin/image-channels', permanent: false },
+      { source: '/admin/pricing', destination: '/admin/image-channels', permanent: false },
       { source: '/agents', destination: '/create', permanent: true },
       { source: '/agents/:path*', destination: '/create', permanent: true },
       { source: '/video/character-card', destination: '/create', permanent: true },

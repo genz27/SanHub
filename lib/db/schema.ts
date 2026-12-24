@@ -300,10 +300,12 @@ const GENERATION_TYPE_ENUM =
 
 async function ensureGenerationTypeEnum(db: DatabaseAdapter): Promise<void> {
   if ((process.env.DB_TYPE || 'sqlite') !== 'mysql') return;
-  try {
+  const [rows] = await db.execute(
+    "SELECT COLUMN_TYPE AS col FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'generations' AND COLUMN_NAME = 'type'"
+  );
+  const column = (rows as { col: string }[])[0]?.col;
+  if (column?.startsWith('enum(') && !column.includes("'gitee-image'")) {
     await db.execute(`ALTER TABLE generations MODIFY COLUMN type ${GENERATION_TYPE_ENUM}`);
-  } catch {
-    // Column already migrated or table missing during first boot
   }
 }
 

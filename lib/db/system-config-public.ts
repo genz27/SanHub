@@ -20,7 +20,6 @@ export type PublicSystemConfig = Pick<
 
 const PUBLIC_SYSTEM_CONFIG_COLUMNS = `
   register_enabled, default_balance,
-  square_enabled, gacha_enabled, character_card_enabled,
   invite_enabled, invite_reward_enabled, invite_invitee_bonus, invite_inviter_bonus,
   site_name, site_tagline, site_description, site_sub_description,
   contact_email, site_copyright, site_powered_by
@@ -30,9 +29,9 @@ const DEFAULT_PUBLIC_SYSTEM_CONFIG: PublicSystemConfig = {
   registerEnabled: true,
   defaultBalance: 100,
   featureFlags: {
-    squareEnabled: true,
-    gachaEnabled: true,
-    characterCardEnabled: true,
+    squareEnabled: false,
+    gachaEnabled: false,
+    characterCardEnabled: false,
   },
   inviteSettings: {
     enabled: true,
@@ -55,11 +54,7 @@ function mapPublicSystemConfig(row: any): PublicSystemConfig {
   return {
     registerEnabled: Boolean(row.register_enabled),
     defaultBalance: row.default_balance || 100,
-    featureFlags: {
-      squareEnabled: row.square_enabled !== 0,
-      gachaEnabled: row.gacha_enabled !== 0,
-      characterCardEnabled: row.character_card_enabled !== 0,
-    },
+    featureFlags: DEFAULT_PUBLIC_SYSTEM_CONFIG.featureFlags,
     inviteSettings: {
       enabled: row.invite_enabled !== 0,
       rewardEnabled: row.invite_reward_enabled !== 0,

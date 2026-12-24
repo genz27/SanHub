@@ -1,3 +1,4 @@
+import { safeRecord, validModelSettings } from '@/lib/admin-media';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
     }
 
     const models = await getVideoModels();
-    return NextResponse.json({ success: true, data: models });
+    return NextResponse.json({ success: true, data: models.map(safeRecord) });
   } catch (error) {
     console.error('[API] Get video models error:', error);
     return NextResponse.json(
@@ -85,6 +86,10 @@ export async function POST(request: NextRequest) {
 
     if (!channelId || !name || !apiModel) {
       return NextResponse.json({ error: '渠道、名称和模型 ID 必填' }, { status: 400 });
+    }
+
+    if (!await validModelSettings('video', body)) {
+      return NextResponse.json({ error: 'Invalid model or endpoint' }, { status: 400 });
     }
 
     const model = await createVideoModel({
@@ -115,7 +120,7 @@ export async function POST(request: NextRequest) {
       sortOrder: sortOrder || 0,
     });
 
-    return NextResponse.json({ success: true, data: model });
+    return NextResponse.json({ success: true, data: safeRecord(model) });
   } catch (error) {
     console.error('[API] Create video model error:', error);
     return NextResponse.json(
@@ -137,6 +142,12 @@ export async function PUT(request: NextRequest) {
 
     if (!id) {
       return NextResponse.json({ error: '缺少 ID' }, { status: 400 });
+    }
+
+    const current = await getVideoModel(id);
+    if (!current) return NextResponse.json({ error: 'Unknown model' }, { status: 404 });
+    if (!await validModelSettings('video', { ...current, ...updates })) {
+      return NextResponse.json({ error: 'Invalid model or endpoint' }, { status: 400 });
     }
 
     const normalizedUpdates: Record<string, unknown> = { ...updates };
@@ -162,7 +173,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: '模型不存在' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: model });
+    return NextResponse.json({ success: true, data: safeRecord(model) });
   } catch (error) {
     console.error('[API] Update video model error:', error);
     return NextResponse.json(

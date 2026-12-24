@@ -24,11 +24,11 @@ export function generationListColumns(
   JSON_EXTRACT(params, '$.referenceImages') AS param_reference_images
   ${includeVideoMeta ? `,
   CASE
-    WHEN type NOT LIKE '%video%' THEN NULL
+    WHEN type <> 'sora-video' THEN NULL
     ELSE JSON_UNQUOTE(JSON_EXTRACT(params, '$.permalink'))
   END AS param_permalink,
   CASE
-    WHEN type NOT LIKE '%video%' THEN NULL
+    WHEN type <> 'sora-video' THEN NULL
     ELSE JSON_UNQUOTE(JSON_EXTRACT(params, '$.videoId'))
   END AS param_video_id` : ''}
   ${includeProgress ? `, JSON_EXTRACT(params, '$.progress') AS param_progress` : ''}

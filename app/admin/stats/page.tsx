@@ -98,7 +98,6 @@ export default function StatsPage() {
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <StatCard icon={Users} label="总用户" value={stats.totalUsers} color="blue" />
         <StatCard icon={Zap} label="总生成" value={stats.totalGenerations} color="green" />
-        <StatCard icon={MessageSquare} label="聊天模型" value={stats.totalChatModels} color="violet" />
         <StatCard icon={Users} label="今日新增用户" value={stats.todayUsers} color="sky" />
         <StatCard icon={BarChart3} label="今日生成" value={stats.todayGenerations} color="orange" />
         <StatCard icon={MessageSquare} label="启用模型" value={stats.enabledChatModels} color="emerald" />

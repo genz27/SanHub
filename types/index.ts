@@ -171,6 +171,9 @@ export interface ModelDisabledConfig {
 
 // 渠道类型 - 决定请求方式
 export type ChannelType =
+  | 'meta'
+  | 'vertex'
+  | 'xai'
   | 'apexerapi'
   | 'openai-compatible'
   | 'openai-chat'
@@ -183,6 +186,11 @@ export type ChannelType =
 
 // Video channel types (for /admin/video-channels)
 export type VideoChannelType =
+  | 'meta'
+  | 'gemini'
+  | 'vertex'
+  | 'xai'
+  | 'openai-video'
   | 'apexerapi'
   | 'sora'
   | 'openai-compatible'

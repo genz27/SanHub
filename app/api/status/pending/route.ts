@@ -7,11 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const [session, count] = await Promise.all([
-      getServerSession(authOptions),
-      getPendingGenerationsCount(),
-    ]);
-
+    const session = await getServerSession(authOptions);
     if (!session?.user?.id) {
       return NextResponse.json({ error: '未登录' }, {
         status: 401,
@@ -19,6 +15,7 @@ export async function GET() {
       });
     }
 
+    const count = await getPendingGenerationsCount(session.user.id);
     return NextResponse.json(
       { success: true, data: { count } },
       { headers: { 'Cache-Control': 'private, max-age=15' } }

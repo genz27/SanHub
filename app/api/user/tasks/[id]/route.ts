@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getGenerationCancelTarget } from '@/lib/db/generation-lookup-reads';
-import { refundGenerationBalance, updateGeneration } from '@/lib/db/generation-mutations';
+import { failOrCancelGeneration } from '@/lib/db/generation-mutations';
 
 // 取消任务
 export async function DELETE(
@@ -36,15 +36,11 @@ export async function DELETE(
       );
     }
 
-    // 更新任务状态为已取消
-    await updateGeneration(params.id, {
-      status: 'cancelled',
-    }, generation.userId);
-
-    try {
-      await refundGenerationBalance(generation.id, generation.userId, generation.cost);
-    } catch (refundErr) {
-      console.error('[API] Failed to refund balance:', refundErr);
+    const cancelled = await failOrCancelGeneration(
+      generation.id, generation.userId, generation.cost, 'cancelled'
+    );
+    if (!cancelled) {
+      return NextResponse.json({ error: 'Task already settled' }, { status: 409 });
     }
 
     return NextResponse.json({ success: true });

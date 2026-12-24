@@ -2,7 +2,6 @@ import { redirect } from 'next/navigation';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { AdminSidebar } from '@/components/admin/sidebar';
-import { DashboardBackgroundWrapper } from '@/components/ui/dashboard-background-wrapper';
 import { AuthSessionProvider } from '@/components/providers/session-provider';
 
 export default async function AdminLayout({
@@ -23,11 +22,10 @@ export default async function AdminLayout({
 
   return (
     <div className="min-h-screen relative">
-      <DashboardBackgroundWrapper />
-      <AuthSessionProvider>
+      <AuthSessionProvider session={session}>
         <div className="flex relative z-10">
           <AdminSidebar />
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 pt-16 lg:pt-8 min-h-screen">
+          <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8 pt-16 lg:pt-8 min-h-screen">
             {children}
           </main>
         </div>
