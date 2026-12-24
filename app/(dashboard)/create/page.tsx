@@ -40,15 +40,19 @@ export default async function CreatePage({ searchParams }: { searchParams: { mod
     initial={initial}
     images={images.map(m => ({
       id: m.id, name: m.name, apiModel: m.apiModel, provider: m.channelType,
+      description: m.description, highlight: m.highlight,
       ratios: m.aspectRatios.map(value => ({ value, label: value })),
       defaultRatio: m.aspectRatios.includes(m.defaultAspectRatio) ? m.defaultAspectRatio : m.aspectRatios[0],
       sizes: m.imageSizes, defaultSize: m.defaultImageSize && m.imageSizes?.includes(m.defaultImageSize)
         ? m.defaultImageSize : m.imageSizes?.[0],
+      resolutions: m.resolutions, allowEmpty: m.allowEmptyPrompt,
+      qualityOptions: m.features.qualityOptions, multiple: m.features.multipleImages,
       cost: m.costPerGeneration, reference: m.features.imageToImage,
       required: m.requiresReferenceImage || !m.features.textToImage,
     }))}
     videos={videos.map(m => ({
       id: m.id, name: m.name, apiModel: m.apiModel, provider: m.channelType,
+      description: m.description, highlight: m.highlight,
       ratios: m.aspectRatios, durations: m.durations,
       defaultRatio: m.aspectRatios.find(item => item.value === m.defaultAspectRatio)?.value ?? m.aspectRatios[0]?.value,
       defaultDuration: m.durations.find(item => item.value === m.defaultDuration)?.value ?? m.durations[0]?.value,

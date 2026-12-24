@@ -10,6 +10,7 @@ import {
   parseVideoFeatures,
 } from './video-catalog-parse';
 import { ensureDatabase } from './ready';
+import { videoReferenceLimits } from '../video-references';
 import { modelBase, supportsProvider } from '../media-providers';
 import { CacheKeys, CacheTTL, withCache } from '../cache';
 
@@ -61,7 +62,10 @@ export async function getSafeVideoModels(enabledOnly = false): Promise<SafeVideo
           name: row.name,
           description: row.description || '',
           apiModel: row.api_model,
-          features: parseVideoFeatures(row.features),
+          features: {
+            ...parseVideoFeatures(row.features),
+            videoToVideo: videoReferenceLimits(row.channel_type, row.api_model).videos > 0,
+          },
           aspectRatios: parseVideoAspectRatios(row.aspect_ratios),
           durations: parseVideoDurations(row.durations),
           defaultAspectRatio: row.default_aspect_ratio || 'landscape',

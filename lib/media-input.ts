@@ -1,3 +1,4 @@
+export const MAX_STORED_REFERENCE_IMAGES = 20;
 export const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
 
 export type ReferenceImage = { mimeType: string; data: string };

@@ -14,9 +14,9 @@ type Channel = {
 };
 type Model = (ImageModel | VideoModel) & { hasApiKey: boolean };
 type Save = (url: string, method: string, body?: object) => void;
-const input = 'mt-1.5 w-full min-w-0 rounded-lg border border-white/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-white/40';
-const action = 'rounded-lg bg-white/[0.06] px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-40';
-const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-40';
+const input = 'app-field mt-1.5';
+const action = 'app-secondary !min-h-9 !px-3 !text-xs';
+const primary = 'app-primary';
 
 function report(error: unknown) {
   toast({ title: error instanceof Error ? error.message : '请求失败', variant: 'destructive' });
@@ -137,8 +137,11 @@ function ModelEditor({ channel, kind, model, save, busy }: {
     <label className="block">显示名称
       <input name="name" className={input} defaultValue={model?.name} placeholder={id} />
     </label>
+    {'durations' in defaults && defaults.features.videoToVideo && (
+      <p className="text-xs text-muted-foreground">支持参考视频，格式和时长限制会在创作页显示。</p>
+    )}
     <Credentials record={model} provider={channel.type} override />
-    {'durations' in spec ? <div className="grid grid-cols-3 gap-2">{spec.durations.map(d =>
+    {'durations' in spec ? <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{spec.durations.map(d =>
       <label key={d.value}>{d.label} 积分
         <input type="number" min="0" required name={d.value} className={input} defaultValue={d.cost} />
       </label>)}</div> : <label className="block">每张积分
@@ -182,7 +185,7 @@ function ModelPicker({ channel, kind, models, save, busy }: {
       : '官方模型示例，实际权限以 API 返回为准。也可以手动添加模型 ID。'}</p>
     <input className={input} value={query} placeholder="搜索模型 ID" onChange={e => { setQuery(e.target.value); setLimit(60); }} />
     <div className="flex items-center justify-between text-xs text-muted-foreground">
-      <button className={action} onClick={() => setSelected(filtered.filter(id =>
+      <button className={action} disabled={fetching} onClick={() => setSelected(filtered.filter(id =>
         !existing.has(id) && modelKind(id) === kind).slice(0, 200))}>选择匹配的{kind === 'image' ? '图片' : '视频'}模型（最多 200 项）</button>
       <button className={action} onClick={() => setSelected([])}>清空</button>
     </div>
@@ -243,18 +246,18 @@ export function MediaChannels({ kind }: { kind: MediaKind }) {
       await load();
     }).catch(report).finally(() => setBusy(false));
   };
-  return <main className="mx-auto max-w-5xl space-y-5">
-    <div className="flex items-center justify-between">
-      <h1 className="text-xl font-semibold">{kind === 'image' ? '图片' : '视频'}渠道</h1>
+  return <div className="mx-auto max-w-6xl space-y-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="app-heading"><h1>{kind === 'image' ? '图片' : '视频'}渠道</h1><em>{kind === 'image' ? 'Images' : 'Video'}</em></div>
       <button className={primary} onClick={() => setDialog({ title: '添加渠道', view: 'channel' })}><Plus size={16} />添加渠道</button>
     </div>
     {loading ? <p>加载中…</p> : !channels.length
-      ? <p className="rounded-xl border border-white/10 p-8 text-center text-sm text-muted-foreground">添加渠道后，可按官方模型 ID 导入或手动配置。</p>
+      ? <p className="app-panel p-10 text-center text-sm text-muted-foreground">添加渠道后，可按官方模型 ID 导入或手动配置。</p>
       : <input className={input} placeholder="搜索已配置的模型" value={search} onChange={e => setSearch(e.target.value)} />}
     {channels.map(channel => {
       const list = grouped.get(channel.id) || [];
       const supported = supportsProvider(channel.type, kind);
-      return <section className="rounded-xl border border-white/10 bg-card p-4" key={channel.id}>
+      return <section className="app-panel p-4 sm:p-6" key={channel.id}>
         <header className="flex flex-wrap items-center gap-2">
           <div className="mr-auto min-w-0">
             <h2 className="break-all font-medium">{channel.name} {!channel.enabled && '· 已停用'}</h2>
@@ -267,7 +270,7 @@ export function MediaChannels({ kind }: { kind: MediaKind }) {
           </>}
         </header>
         {supported && list.filter(m => (m.name + ' ' + m.apiModel).toLowerCase().includes(search.trim().toLowerCase())).map(model =>
-          <button key={model.id} className="mt-3 flex w-full items-center gap-3 border-t border-white/5 pt-3 text-left text-sm [content-visibility:auto]"
+          <button key={model.id} className="mt-3 flex w-full items-center gap-3 border-t border-white/10 pt-3 hover:text-white text-left text-sm [content-visibility:auto]"
             onClick={() => setDialog({ title: '编辑模型', view: 'model', channel, model })}>
             <span className="min-w-0 flex-1 break-all">{model.name}
               <span className="mt-1 block font-mono text-xs text-muted-foreground">{model.apiModel}</span>
@@ -282,5 +285,5 @@ export function MediaChannels({ kind }: { kind: MediaKind }) {
       {dialog?.view === 'model' && dialog.channel && <ModelEditor kind={kind} channel={dialog.channel} model={dialog.model} busy={busy} save={save} />}
       {dialog?.view === 'list' && dialog.channel && <ModelPicker kind={kind} channel={dialog.channel} models={grouped.get(dialog.channel.id) || []} busy={busy} save={save} />}
     </Modal>
-  </main>;
+  </div>;
 }

@@ -11,25 +11,6 @@
   color: #fafafa;
 }
 
-.lines {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  mask-image: radial-gradient(ellipse 48% 41% at 50% 44%, transparent 34%, #000 100%);
-}
-
-.lines svg {
-  position: absolute;
-  width: 108%;
-  height: 100%;
-  left: -4%;
-}
-
-.lines svg + svg {
-  opacity: .68;
-}
-
 .header,
 .footer {
   display: flex;
@@ -39,7 +20,6 @@
   padding-block: 30px;
 }
 
-.brand,
 .login,
 .media,
 .start,
@@ -47,19 +27,6 @@
 .footer a {
   display: inline-flex;
   align-items: center;
-}
-
-.brand {
-  gap: 10px;
-  font-size: 23px;
-  font-weight: 600;
-  letter-spacing: -.055em;
-}
-
-.brand svg {
-  width: 29px;
-  height: 29px;
-  flex-shrink: 0;
 }
 
 .login {
@@ -185,23 +152,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .lines svg {
-    animation: tide 20s cubic-bezier(.45, 0, .55, 1) infinite alternate;
-  }
-
-  .lines svg + svg {
-    animation-duration: 26s;
-    animation-direction: alternate-reverse;
-  }
-
   .hero {
     animation: enter .72s var(--ease);
   }
-}
-
-@keyframes tide {
-  from { transform: translate(-3%, -1%) scaleY(.96); }
-  to { transform: translate(3%, 2%) scaleY(1.04); }
 }
 
 @keyframes enter {
@@ -210,16 +163,10 @@
 
 @media (max-width: 720px) {
   .header { padding-block: 22px; }
-  .brand { font-size: 21px; }
   .login { padding: 9px 16px; }
   .hero { padding-block: 70px 110px; }
   .hero h1 { margin-block: 24px 18px; font-size: clamp(34px, 11.7vw, 70px); }
   .hero p { font-size: 14px; max-width: 25em; }
-  .lines {
-    inset: 21% -15% 5%;
-    mask-image: linear-gradient(transparent 25%, #000 70%, transparent 98%);
-  }
-  .lines path { stroke-width: 1; }
   .footer { flex-direction: column; font-size: 11px; gap: 8px; padding-block: 22px; }
 }
 

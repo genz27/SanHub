@@ -1,0 +1,61 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  padding-inline: clamp(24px, 6vw, 128px);
+  background: radial-gradient(ellipse at 36% 30%, #151515, #050505 68%);
+}
+
+.shell > header, .shell > footer { padding-block: 26px; }
+.shell > footer { font-size: 12px; color: #a3a3a3; }
+
+.shell > main {
+  width: min(100%, 1200px);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(375px, 432px);
+  align-items: center;
+  gap: 6vw;
+}
+
+.intro {
+  font-size: clamp(48px, 6.1vw, 88px);
+  line-height: 1.05;
+  font-weight: 500;
+  letter-spacing: -.066em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  padding-bottom: 16%;
+}
+
+.intro em {
+  display: block;
+  font: italic 1.08em/1.1 Georgia, 'Times New Roman', serif;
+  letter-spacing: -.055em;
+  word-spacing: .075em;
+  color: #dfdfdf;
+}
+
+.panel {
+  min-width: 0;
+  padding: clamp(20px, 3vw, 36px);
+  border: 1px solid #ffffff20;
+  border-radius: 28px;
+  background: linear-gradient(140deg,#191919fa,#0a0a0afa 76%);
+  box-shadow: var(--inset), 0 0 0 6px #ffffff04;
+}
+
+.panel h1 { font-size: 28px; font-weight: 550; letter-spacing: -.04em; }
+.panel label { font-size: 13px; color: #ccc; }
+.panel form { display: grid; gap: 16px; }
+.panel form > button { margin-top: 6px; }
+.panel p a:hover { text-decoration: underline; text-underline-offset: 4px; }
+
+@media (max-width: 900px) {
+  .shell { padding-inline: 16px; }
+  .shell > main { grid-template-columns: minmax(0, 440px); justify-content: center; }
+  .intro { display: none; }
+  .shell > header, .shell > footer { text-align: center; padding-block: 24px; }
+}
+@media (max-width: 380px) {
+  .panel { padding: 18px 14px; border-radius: 22px; }
+}

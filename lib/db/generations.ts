@@ -25,7 +25,9 @@ export async function getAllGenerations(options: {
     whereClauses.push('g.user_id = ?');
     params.push(options.userId);
   }
-  if (options.type) {
+  if (options.type === 'image') {
+    whereClauses.push("g.type IN ('sora-image', 'gemini-image', 'zimage-image', 'gitee-image')");
+  } else if (options.type) {
     whereClauses.push('g.type = ?');
     params.push(options.type);
   }

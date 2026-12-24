@@ -22,6 +22,7 @@ import {
   AdminEmpty,
   AdminGhostButton,
   AdminHeader,
+  useListRequest,
   AdminPanel,
   AdminPill,
   AdminPrimaryButton,
@@ -118,7 +119,12 @@ export default function RedemptionPage() {
     [latestBatch]
   );
 
+  const latest = useListRequest();
   const loadCodes = async (nextPage = 1, reset = false, batchId = activeBatchId) => {
+    latest.current?.abort();
+    const controller = new AbortController();
+    latest.current = controller;
+    const { signal } = controller;
     try {
       if (reset) {
         setLoading(true);
@@ -134,8 +140,9 @@ export default function RedemptionPage() {
         params.set('batchId', batchId);
       }
 
-      const res = await fetch(`/api/admin/redemption?${params.toString()}`);
+      const res = await fetch(`/api/admin/redemption?${params.toString()}`, { signal });
       const data = (await res.json().catch(() => ({}))) as RedemptionResponse & { error?: string };
+      if (signal.aborted) return;
       if (!res.ok) {
         throw new Error(data.error || '无法获取卡密列表');
       }
@@ -145,14 +152,17 @@ export default function RedemptionPage() {
       setPage(data.page || nextPage);
       setTotal(data.total || 0);
     } catch (err) {
+      if (signal.aborted) return;
       toast({
         title: '加载失败',
         description: err instanceof Error ? err.message : '无法获取卡密列表',
         variant: 'destructive',
       });
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
   };
 
@@ -202,7 +212,7 @@ export default function RedemptionPage() {
 
       setShowCreate(false);
       resetCreateForm();
-      await loadCodes(1, true, data.batch?.batchId || activeBatchId);
+      if (!data.batch || data.batch.batchId === activeBatchId) await loadCodes(1, true);
     } catch (err) {
       toast({
         title: '生成失败',
@@ -258,7 +268,7 @@ export default function RedemptionPage() {
         title: '批次已清理',
         description: `已删除 ${deleted} 个未使用卡密。`,
       });
-      await loadCodes(1, true, activeBatchId === batchId ? null : activeBatchId);
+      if (activeBatchId !== batchId || !deleted) await loadCodes(1, true);
     } catch (err) {
       toast({
         title: '批次删除失败',
@@ -316,7 +326,7 @@ export default function RedemptionPage() {
   if (loading) {
     return (
       <div className="space-y-6">
-        <AdminHeader title="卡密管理" description="按批次生成、查看和导出积分卡密" />
+        <AdminHeader title="卡密管理" subtitle="Codes" description="按批次生成、查看和导出积分卡密" />
         <div className="flex h-48 items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -327,7 +337,7 @@ export default function RedemptionPage() {
   return (
     <div className="space-y-5">
       <AdminHeader
-        title="卡密管理"
+        title="卡密管理" subtitle="Codes"
         description={`当前查看：${viewLabel} · ${total} 条`}
         actions={
           <>

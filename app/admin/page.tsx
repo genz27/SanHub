@@ -18,14 +18,16 @@ export default function AdminPage() {
   const isAdmin = session?.user?.role === 'admin';
 
   useEffect(() => {
-    loadData();
-  }, []);
+    const controller = new AbortController();
+    void loadData(controller.signal, isAdmin);
+    return () => controller.abort();
+  }, [isAdmin]);
 
-  const loadData = async () => {
+  const loadData = async (signal: AbortSignal, includeUsers: boolean) => {
     try {
       const [statsRes, usersRes] = await Promise.all([
-        fetch('/api/admin/stats?days=7'),
-        fetch('/api/admin/users?page=1&limit=5'),
+        fetch('/api/admin/stats?days=7', { signal }),
+        includeUsers ? fetch('/api/admin/users?page=1&limit=5', { signal }) : null,
       ]);
 
       if (statsRes.ok) {
@@ -48,6 +50,7 @@ export default function AdminPage() {
         });
       }
 
+      if (!usersRes) return;
       if (usersRes.ok) {
         const data = await usersRes.json();
         setUsers(data.data || []);
@@ -57,6 +60,7 @@ export default function AdminPage() {
         setUsers([]);
       }
     } catch (err) {
+      if (signal.aborted) return;
       toast({ title: '加载失败', description: err instanceof Error ? err.message : '无法加载数据', variant: 'destructive' });
       setStats({
         totalUsers: 0,
@@ -72,7 +76,7 @@ export default function AdminPage() {
       });
       setUsers([]);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
@@ -116,114 +120,32 @@ export default function AdminPage() {
   const activeUsers = stats?.activeUsers || 0;
   const avgBalance = stats && stats.totalUsers > 0 ? Math.round(totalBalance / stats.totalUsers) : 0;
 
-  // Compute trends from dailyStats (last element = today, second-to-last = yesterday)
-  const dailyStatsArr = stats?.dailyStats || [];
-  const last = dailyStatsArr[dailyStatsArr.length - 1];
-  const prev = dailyStatsArr.length >= 2 ? dailyStatsArr[dailyStatsArr.length - 2] : null;
-  const todayUsersNum = stats?.todayUsers || 0;
-
-  const userTrend = todayUsersNum - (prev?.users || 0);
-  const pointsTrend = (last?.points || 0) - (prev?.points || 0);
-  const activeTrend = todayUsersNum - (prev?.users || 0);
-  const prevAvg = prev && prev.users > 0 ? Math.round(prev.points / prev.users) : 0;
-  const avgTrend = prevAvg > 0 ? avgBalance - prevAvg : 0;
-
   const statCards = [
-    {
-      label: '注册用户',
-      value: stats?.totalUsers || 0,
-      icon: Users,
-      color: 'from-blue-500 to-cyan-500',
-      bgColor: 'bg-blue-500/20',
-      iconColor: 'text-blue-400',
-      href: '/admin/users' as const,
-      trend: userTrend,
-    },
-    {
-      label: '总积分',
-      value: formatBalance(totalBalance),
-      icon: Coins,
-      color: 'from-green-500 to-emerald-500',
-      bgColor: 'bg-green-500/20',
-      iconColor: 'text-green-400',
-      href: '/admin/redemption' as const,
-      trend: pointsTrend,
-    },
-    {
-      label: '活跃用户',
-      value: activeUsers,
-      icon: Activity,
-      color: 'from-sky-500 to-sky-500',
-      bgColor: 'bg-sky-500/20',
-      iconColor: 'text-sky-400',
-      href: '/admin/users' as const,
-      trend: activeTrend,
-    },
-    {
-      label: '平均积分',
-      value: avgBalance,
-      icon: TrendingUp,
-      color: 'from-orange-500 to-amber-500',
-      bgColor: 'bg-orange-500/20',
-      iconColor: 'text-orange-400',
-      trend: avgTrend,
-    },
+    { label: '注册用户', value: stats?.totalUsers || 0, icon: Users, href: '/admin/users' },
+    { label: '总积分', value: formatBalance(totalBalance), icon: Coins, href: '/admin/redemption' },
+    { label: '活跃用户', value: activeUsers, icon: Activity, href: '/admin/users' },
+    { label: '平均积分', value: formatBalance(avgBalance), icon: TrendingUp, href: '/admin/stats' },
   ];
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-3xl font-light text-foreground">概览</h1>
-        <p className="text-foreground/50 mt-1">系统运行状态</p>
-      </div>
-
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((stat, index) => {
-          const cardContent = (
-            <div
-              className={`bg-card/60 backdrop-blur-sm border border-border/70 rounded-2xl p-5 hover:border-border/70 transition-all duration-300${stat.href ? ' cursor-pointer hover:scale-[1.02]' : ''}`}
-            >
-              <div className="flex items-center gap-4">
-                <div className={`w-12 h-12 ${stat.bgColor} rounded-xl flex items-center justify-center`}>
-                  <stat.icon className={`w-6 h-6 ${stat.iconColor}`} />
-                </div>
-                <div>
-                  <p className="text-2xl font-semibold text-foreground">{stat.value}</p>
-                  <p className="text-sm text-foreground/50">{stat.label}</p>
-                </div>
-              </div>
-              {stat.trend !== undefined && (
-                <div className="mt-3 flex items-center gap-1">
-                  {stat.trend > 0 ? (
-                    <span className="text-xs text-green-400 flex items-center gap-0.5">
-                      <TrendingUp className="w-3 h-3" /> +{stat.trend}
-                    </span>
-                  ) : stat.trend < 0 ? (
-                    <span className="text-xs text-red-400 flex items-center gap-0.5">
-                      <TrendingUp className="w-3 h-3 rotate-180" /> {stat.trend}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-foreground/30">持平</span>
-                  )}
-                  <span className="text-xs text-foreground/30">较昨日</span>
-                </div>
-              )}
+    <div className="space-y-7">
+      <div className="app-heading"><h1>概览</h1><em>Overview</em></div>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {statCards.map(stat => (
+          <Link key={stat.label} href={stat.href} className="app-panel p-4 transition-colors hover:border-white/25 sm:p-5">
+            <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+              {stat.label}<stat.icon size={17} />
             </div>
-          );
-
-          return stat.href ? (
-            <Link key={index} href={stat.href}>
-              {cardContent}
-            </Link>
-          ) : (
-            <div key={index}>
-              {cardContent}
-            </div>
-          );
-        })}
+            <p className="mt-4 break-all text-2xl font-medium tracking-tight tabular-nums sm:text-3xl">{stat.value}</p>
+          </Link>
+        ))}
       </div>
+      <Link href="/admin/stats" className="app-panel flex flex-wrap items-center gap-x-8 gap-y-3 p-5 text-sm">
+        <div className="flex items-center gap-2"><BarChart3 size={16} />今日数据</div>
+        <p className="text-muted-foreground">新增用户 <strong className="ml-2 text-foreground">{stats?.todayUsers || 0}</strong></p>
+        <p className="text-muted-foreground">生成次数 <strong className="ml-2 text-foreground">{stats?.todayGenerations || 0}</strong></p>
+        <span className="ml-auto">查看统计 →</span>
+      </Link>
 
       {/* Recent Users - 仅管理员可见 */}
       {isAdmin && (
@@ -234,7 +156,7 @@ export default function AdminPage() {
               查看全部 →
             </Link>
           </div>
-          <div className="bg-card/60 backdrop-blur-sm border border-border/70 rounded-2xl overflow-hidden">
+          <div className="app-panel overflow-hidden">
             <div className="overflow-x-auto no-scrollbar">
               <table className="w-full min-w-[640px]">
                 <thead>
@@ -250,7 +172,7 @@ export default function AdminPage() {
                     <tr key={user.id} className="border-b border-border/70 last:border-0 hover:bg-card/60 transition-colors">
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center text-foreground text-sm font-medium">
+                          <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-foreground text-sm font-medium">
                             {user.name.charAt(0).toUpperCase()}
                           </div>
                           <span className="text-foreground font-medium">{user.name}</span>

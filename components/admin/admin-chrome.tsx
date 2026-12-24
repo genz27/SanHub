@@ -1,21 +1,29 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useRef, useEffect, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+
+export function useListRequest() {
+  const latest = useRef<AbortController>();
+  useEffect(() => () => latest.current?.abort(), []);
+  return latest;
+}
 
 export function AdminHeader({
   title,
+  subtitle,
   description,
   actions,
 }: {
   title: string;
+  subtitle?: string;
   description?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-2xl font-medium tracking-tight text-foreground">{title}</h1>
+        <div className="app-heading"><h1>{title}</h1>{subtitle && <em>{subtitle}</em>}</div>
         {description ? (
           <div className="mt-1 text-sm text-muted-foreground">{description}</div>
         ) : null}
@@ -48,7 +56,7 @@ export function AdminSearchInput({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring/30"
+        className="app-field"
       />
       {trailing ? (
         <div className="pointer-events-none absolute inset-y-0 right-3 flex items-center">
@@ -72,7 +80,7 @@ export function AdminSelect({
     <select
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/30"
+      className="app-field sm:!w-auto"
     >
       {children}
     </select>
@@ -81,7 +89,7 @@ export function AdminSelect({
 
 export function AdminPanel({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('overflow-hidden rounded-md border border-border bg-card', className)}>
+    <div className={cn('app-panel overflow-hidden', className)}>
       {children}
     </div>
   );
@@ -107,7 +115,7 @@ export function AdminTh({
   return (
     <th
       className={cn(
-        'border-b border-border px-3 py-2.5 text-xs font-medium text-muted-foreground',
+        'border-b border-white/10 bg-white/[.025] px-4 py-3.5 text-xs font-medium text-muted-foreground',
         align === 'right' && 'text-right',
         align === 'center' && 'text-center',
         align === 'left' && 'text-left'
@@ -130,7 +138,7 @@ export function AdminTd({
   return (
     <td
       className={cn(
-        'border-b border-border px-3 py-3 align-middle',
+        'border-b border-white/[.065] px-4 py-3.5 align-middle',
         align === 'right' && 'text-right',
         align === 'center' && 'text-center',
         className
@@ -194,7 +202,7 @@ export function AdminGhostButton({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
+        'inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
         danger && 'hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400'
       )}
     >
@@ -217,7 +225,7 @@ export function AdminPrimaryButton({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-9 items-center gap-2 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50"
+      className="app-primary"
     >
       {children}
     </button>

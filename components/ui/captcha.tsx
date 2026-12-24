@@ -8,7 +8,6 @@ interface CaptchaProps {
 }
 
 export function Captcha({ onCaptchaChange }: CaptchaProps) {
-  const [captchaId, setCaptchaId] = useState('');
   const [captchaSvg, setCaptchaSvg] = useState('');
   const [captchaCode, setCaptchaCode] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,12 +27,15 @@ export function Captcha({ onCaptchaChange }: CaptchaProps) {
     if (fetchingRef.current || loading) return;
     fetchingRef.current = true;
     setLoading(true);
+    captchaIdRef.current = '';
+    setCaptchaSvg('');
+    setCaptchaCode('');
+    callbackRef.current('', '');
     
     try {
       const res = await fetch('/api/captcha', { cache: 'no-store' });
       const data = await res.json();
       if (data.success) {
-        setCaptchaId(data.data.id);
         captchaIdRef.current = data.data.id;
         setCaptchaSvg(data.data.svg);
         setCaptchaCode('');
@@ -62,33 +64,32 @@ export function Captcha({ onCaptchaChange }: CaptchaProps) {
 
   return (
     <div className="space-y-2">
-      <label className="text-sm text-foreground/60 uppercase tracking-wider">验证码</label>
-      <div className="flex gap-3">
+      <label htmlFor="captcha" className="app-label">验证码</label>
+      <div className="flex items-center gap-2">
         <input
+          id="captcha" disabled={loading || !captchaSvg}
+          autoComplete="off"
           type="text"
-          placeholder="请输入验证码"
+          placeholder="验证码"
           value={captchaCode}
           onChange={(e) => handleCodeChange(e.target.value.toUpperCase())}
           maxLength={4}
           required
-          className="flex-1 px-4 py-3 bg-input/70 border border-border/70 rounded-xl text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors backdrop-blur-sm uppercase tracking-widest"
+          className="app-field min-w-0 flex-1 uppercase tracking-widest"
         />
-        <div className="flex items-center gap-2">
-          <div
-            className="h-[46px] w-[120px] rounded-xl overflow-hidden border border-border/70 cursor-pointer bg-card/80"
-            onClick={refreshCaptcha}
+        <button
+          type="button"
+          onClick={refreshCaptcha}
+          disabled={loading}
+          aria-label="刷新验证码"
+          className="flex shrink-0 items-center gap-1.5 text-muted-foreground hover:text-white"
+        >
+          <span
+            className="block h-[44px] w-[100px] overflow-hidden rounded-xl bg-card [&>svg]:h-full [&>svg]:w-full sm:w-[114px]"
             dangerouslySetInnerHTML={{ __html: captchaSvg }}
           />
-          <button
-            type="button"
-            onClick={refreshCaptcha}
-            disabled={loading}
-            className="p-3 bg-card/60 border border-border/70 rounded-xl hover:bg-card/80 transition-colors disabled:opacity-50"
-            title="刷新验证码"
-          >
-            <RefreshCw className={`w-5 h-5 text-foreground/60 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
+          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+        </button>
       </div>
     </div>
   );

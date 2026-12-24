@@ -4,9 +4,8 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { signIn, useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Loader2, ArrowRight, Sparkles } from 'lucide-react';
+import { Loader2, ArrowUpRight } from 'lucide-react';
 import { Captcha } from '@/components/ui/captcha';
-import { AnimatedBackground } from '@/components/ui/animated-background';
 import { useSiteConfig } from '@/components/providers/site-config-provider';
 
 export default function LoginPage() {
@@ -28,8 +27,7 @@ export default function LoginPage() {
     if ((status === 'authenticated' && session) || loginSuccess) {
       if (redirectingRef.current) return;
       redirectingRef.current = true;
-      router.push('/create');
-      router.refresh();
+      router.replace('/create');
     }
   }, [status, session, loginSuccess, router]);
 
@@ -41,7 +39,7 @@ export default function LoginPage() {
   // 如果正在检查登录状态，显示加载中
   if (status === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="min-h-52 flex items-center justify-center">
         <div className="text-foreground/50">加载中...</div>
       </div>
     );
@@ -50,7 +48,7 @@ export default function LoginPage() {
   // 已登录则不渲染登录表单（等待跳转）
   if (status === 'authenticated') {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="min-h-52 flex items-center justify-center">
         <div className="text-foreground/50">正在跳转...</div>
       </div>
     );
@@ -58,6 +56,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || loginSuccess) return;
     setError('');
 
     // 验证码检查
@@ -79,6 +78,7 @@ export default function LoginPage() {
       const captchaData = await captchaRes.json();
       if (!captchaData.success) {
         setError('验证码错误');
+        handleCaptchaChange('', '');
         setCaptchaKey(k => k + 1);
         setLoading(false);
         return;
@@ -92,6 +92,7 @@ export default function LoginPage() {
 
       if (result?.error) {
         setError(result.error);
+        handleCaptchaChange('', '');
         setCaptchaKey(k => k + 1);
       } else if (result?.ok) {
         // Refresh session to ensure it's established before redirect
@@ -107,92 +108,70 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col relative overflow-hidden text-foreground">
-      {/* 动态背景 */}
-      <AnimatedBackground variant="auth" />
-      
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col items-center justify-center px-6 relative z-10">
-        <div className="w-full max-w-sm space-y-8">
-          {/* Logo */}
-          <div className="text-center space-y-4 animate-rise">
-            <Link href="/" className="inline-block group">
-              <div className="flex items-center justify-center gap-2 mb-2">
-                <div className="w-8 h-8 bg-foreground text-background rounded-md flex items-center justify-center">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-              </div>
-              <h1 className="text-2xl font-semibold tracking-tight">{siteConfig.siteName}</h1>
-            </Link>
-            <p className="text-foreground/40 text-sm">欢迎回来</p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="space-y-1.5">
-              <label className="text-xs text-foreground/50 uppercase tracking-wider">邮箱</label>
-              <input
-                type="email"
-                placeholder="your@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="w-full px-4 py-3 bg-input/70 border border-border/70 rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-foreground/50 uppercase tracking-wider">密码</label>
-              <input
-                type="password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="w-full px-4 py-3 bg-input/70 border border-border/70 rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors text-sm"
-              />
-            </div>
-
-            <Captcha key={captchaKey} onCaptchaChange={handleCaptchaChange} />
-
-            {error && (
-              <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-                <p className="text-sm text-red-300">{error}</p>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 px-6 py-2.5 bg-foreground text-background rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  登录中...
-                </>
-              ) : (
-                <>
-                  登录
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </form>
-
-          {siteConfig.registerEnabled && (
-            <div className="text-center text-sm">
-              <span className="text-foreground/40">还没有账号？</span>{' '}
-              <Link href="/register" className="text-foreground/80 hover:text-foreground transition-colors">
-                立即注册
-              </Link>
-            </div>
-          )}
+    <div className="space-y-6">
+      <header>
+        <h1>欢迎回来</h1>
+        <p className="app-muted mt-1">登录 {siteConfig.siteName}，继续创作</p>
+      </header>
+      <form onSubmit={handleSubmit}>
+        <div className="space-y-1.5">
+          <label htmlFor="login-email" className="app-label">邮箱</label>
+          <input id="login-email" autoComplete="email"
+            type="email"
+            placeholder="your@email.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            className="app-field"
+          />
         </div>
-      </main>
+        <div className="space-y-1.5">
+          <label htmlFor="login-password" className="app-label">密码</label>
+          <input id="login-password" autoComplete="current-password"
+            type="password"
+            placeholder="••••••••"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            className="app-field"
+          />
+        </div>
 
-      {/* Footer */}
-      <footer className="relative z-10 py-6 text-center">
-        <p className="text-xs text-foreground/30">{siteConfig.copyright}</p>
-      </footer>
+        <Captcha key={captchaKey} onCaptchaChange={handleCaptchaChange} />
+
+        {error && (
+          <div role="alert" className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+            <p className="text-sm text-red-300">{error}</p>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="app-primary app-submit"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              登录中...
+            </>
+          ) : (
+            <>
+              登录
+              <ArrowUpRight className="w-4 h-4" />
+            </>
+          )}
+        </button>
+      </form>
+
+      {siteConfig.registerEnabled && (
+        <div className="text-center text-sm">
+          <span className="text-muted-foreground">还没有账号？</span>{' '}
+          <Link href="/register" className="font-medium text-foreground underline-offset-4 hover:underline">
+            立即注册
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

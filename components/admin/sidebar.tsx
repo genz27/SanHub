@@ -10,7 +10,6 @@ import {
   Menu,
   X,
   Megaphone,
-  Sparkles,
   Globe,
   Image,
   Video,
@@ -19,7 +18,8 @@ import {
   Ticket,
   UserPlus,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { Brand } from '@/components/ui/brand';
 import { cn } from '@/lib/utils';
 import { useSiteConfig } from '@/components/providers/site-config-provider';
 import type { UserRole } from '@/types';
@@ -73,7 +73,16 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
 export function AdminSidebar() {
   const pathname = usePathname();
   const { data: session } = useSession();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const drawer = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    drawer.current?.close();
+  }, [pathname]);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 1024px)');
+    const close = () => { if (media.matches) drawer.current?.close(); };
+    media.addEventListener('change', close);
+    return () => media.removeEventListener('change', close);
+  }, []);
   const siteConfig = useSiteConfig();
   
   const userRole = session?.user?.role || 'user';
@@ -89,27 +98,13 @@ export function AdminSidebar() {
     return pathname.startsWith(href);
   };
 
-  const NavContent = () => (
+  const content = (
     <>
-      {/* Logo */}
-      <div className="p-5 border-b border-border/70">
-        <Link href="/create" className="flex items-center gap-2 text-foreground/60 hover:text-foreground transition-colors text-sm">
-          <ArrowLeft className="w-4 h-4" />
-          <span>返回首页</span>
-        </Link>
-        <div className="flex items-center gap-3 mt-4">
-          <div className="w-8 h-8 rounded-md bg-foreground text-background flex items-center justify-center">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight">管理后台</h1>
-            <p className="text-xs text-muted-foreground">{siteConfig.siteName} Admin</p>
-          </div>
-        </div>
+      <div className="flex items-center justify-between gap-2 px-5 py-5">
+        <Brand name={siteConfig.siteName} />
+        <button className="app-icon lg:!hidden" aria-label="关闭菜单" onClick={() => drawer.current?.close()}><X size={18} /></button>
       </div>
-
-      {/* Navigation */}
-      <nav className="flex-1 space-y-5 overflow-y-auto p-4">
+      <nav aria-label="后台导航" className="flex-1 space-y-4 overflow-y-auto px-3 pb-5 pt-2">
         {filteredNavGroups.map((group) => (
           <div key={group.label} className="space-y-1">
             <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -121,15 +116,16 @@ export function AdminSidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  onClick={() => setMobileOpen(false)}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => drawer.current?.close()}
                   className={cn(
-                    'flex items-center gap-3 rounded-md px-3 py-2 transition-colors',
+                    'flex items-center gap-3 rounded-xl px-3 py-2 transition-colors',
                     active
-                      ? 'bg-accent text-foreground'
+                      ? 'bg-foreground text-background'
                       : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
                   )}
                 >
-                  <item.icon className={cn('h-4 w-4', active && 'text-foreground')} />
+                  <item.icon className="h-4 w-4" />
                   <span className="text-sm font-medium">{item.label}</span>
                 </Link>
               );
@@ -138,46 +134,26 @@ export function AdminSidebar() {
         ))}
       </nav>
 
-      {/* Footer */}
-      <div className="p-4 border-t border-border/70">
-        <div className="px-4 py-3 rounded-xl bg-card/60 border border-border/70">
-          <p className="text-xs text-foreground/50 text-center">v1.0.0</p>
-        </div>
+      <div className="border-t border-white/10 p-3">
+        <Link href="/create" className="app-secondary w-full"><ArrowLeft size={16} />返回创作</Link>
       </div>
     </>
   );
 
   return (
     <>
-      {/* Mobile Toggle */}
-      <button
-        onClick={() => setMobileOpen(!mobileOpen)}
-        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-card rounded-md text-foreground border border-border"
-      >
-        {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-      </button>
-
-      {/* Mobile Overlay */}
-      {mobileOpen && (
-        <div
-          className="lg:hidden fixed inset-0 bg-background/80 backdrop-blur-sm z-40"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Sidebar - Mobile */}
-      <aside
-        className={cn(
-          'lg:hidden fixed inset-y-0 left-0 z-40 w-72 bg-background border-r border-border flex flex-col transform transition-transform duration-300 ease-out',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
-        )}
-      >
-        <NavContent />
-      </aside>
-
-      {/* Sidebar - Desktop */}
-      <aside className="hidden lg:flex w-64 bg-background border-r border-border flex-col sticky top-0 h-screen">
-        <NavContent />
+      <header className="fixed inset-x-0 top-0 z-40 flex h-16 items-center justify-between gap-4 border-b bg-[#0c0c0c] px-4 lg:hidden">
+        <Brand name={siteConfig.siteName} />
+        <button className="app-icon" aria-label="打开后台菜单" onClick={() => drawer.current?.showModal()}>
+          <Menu size={18} />
+        </button>
+      </header>
+      <dialog ref={drawer} aria-label="管理后台" className="m-0 h-dvh max-h-none w-72 max-w-[90vw] border-r bg-[#101010] p-0 text-foreground backdrop:bg-black/70"
+        onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
+        <div className="flex h-full flex-col">{content}</div>
+      </dialog>
+      <aside className="app-panel sticky top-4 ml-4 mt-4 hidden h-[calc(100dvh-2rem)] w-[228px] flex-none flex-col lg:flex">
+        {content}
       </aside>
     </>
   );

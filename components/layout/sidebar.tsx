@@ -30,8 +30,8 @@ export function Sidebar({ user }: SidebarProps) {
   const pathname = usePathname();
   const siteConfig = useSiteConfig();
   return (
-    <aside className="fixed left-0 top-14 bottom-0 w-56 bg-background border-r border-border hidden lg:flex flex-col">
-      <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
+    <aside className="fixed z-20 left-0 top-14 bottom-0 w-56 bg-[#0b0b0b] border-r border-white/[0.08] hidden lg:flex flex-col">
+      <nav aria-label="创作导航" className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
           const isCreateEntry = item.href === '/create';
           const isActive = isCreateEntry
@@ -41,10 +41,11 @@ export function Sidebar({ user }: SidebarProps) {
             <Link
               key={item.href}
               href={item.href}
+              aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'flex items-center gap-2.5 px-2 py-2 rounded-md text-sm transition-colors',
+                'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors',
                 isActive
-                  ? 'bg-accent text-foreground'
+                  ? 'bg-white/10 text-foreground shadow-[inset_0_0_0_1px_#ffffff0c]'
                   : 'text-muted-foreground hover:text-foreground hover:bg-accent/70'
               )}
             >
@@ -55,7 +56,7 @@ export function Sidebar({ user }: SidebarProps) {
         })}
       </nav>
 
-      {user.role === 'admin' && (
+      {(user.role === 'admin' || user.role === 'moderator') && (
         <div className="px-3 py-3 border-t border-border">
           <p className="text-[11px] font-medium text-muted-foreground px-2 py-2">
             管理
@@ -66,10 +67,11 @@ export function Sidebar({ user }: SidebarProps) {
               <Link
                 key={item.href}
                 href={item.href}
+              aria-current={isActive ? 'page' : undefined}
                 className={cn(
-                  'flex items-center gap-2.5 px-2 py-2 rounded-md text-sm transition-colors',
+                  'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors',
                   isActive
-                    ? 'bg-accent text-foreground'
+                    ? 'bg-white/10 text-foreground shadow-[inset_0_0_0_1px_#ffffff0c]'
                     : 'text-muted-foreground hover:text-foreground hover:bg-accent/70'
                 )}
               >

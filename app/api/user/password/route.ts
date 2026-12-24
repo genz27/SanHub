@@ -17,20 +17,14 @@ export async function POST(request: NextRequest) {
 
     const { currentPassword, newPassword } = body;
     
-    if (!newPassword || newPassword.length < 6) {
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
       return NextResponse.json({ error: '新密码至少 6 个字符' }, { status: 400 });
     }
 
-    if (currentPassword) {
-      const email = session.user.email;
-      if (!email) {
-        return NextResponse.json({ error: '用户不存在' }, { status: 404 });
-      }
-
-      const valid = await verifyPassword(email, currentPassword);
-      if (!valid) {
-        return NextResponse.json({ error: '当前密码错误' }, { status: 400 });
-      }
+    const email = session.user.email;
+    if (!email || typeof currentPassword !== 'string' || !currentPassword ||
+        !await verifyPassword(email, currentPassword)) {
+      return NextResponse.json({ error: '当前密码错误' }, { status: 400 });
     }
 
     await updateUser(session.user.id, { password: newPassword });

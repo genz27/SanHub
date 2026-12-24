@@ -13,6 +13,7 @@ import {
   AdminEmpty,
   AdminGhostButton,
   AdminHeader,
+  useListRequest,
   AdminPanel,
   AdminPill,
   AdminSearchInput,
@@ -50,11 +51,7 @@ interface GenerationRecord {
 const TYPE_OPTIONS = [
   { value: '', label: '全部类型' },
   { value: 'sora-video', label: '视频' },
-  { value: 'sora-image', label: '图像' },
-  { value: 'gemini-image', label: 'Gemini 图像' },
-  { value: 'zimage-image', label: 'Z-Image 图像' },
-  { value: 'gitee-image', label: 'Gitee 图像' },
-  { value: 'extract-prompt', label: '反推提示词' },
+  { value: 'image', label: '图像' },
 ];
 
 const STATUS_OPTIONS = [
@@ -102,7 +99,12 @@ export default function GenerationsPage() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [selected, setSelected] = useState<GenerationRecord | null>(null);
 
+  const latest = useListRequest();
   const loadRecords = useCallback(async (nextPage = 1, reset = false) => {
+    latest.current?.abort();
+    const controller = new AbortController();
+    latest.current = controller;
+    const { signal } = controller;
     try {
       if (reset) {
         setLoading(true);
@@ -117,30 +119,36 @@ export default function GenerationsPage() {
       if (statusFilter) params.set('status', statusFilter);
       if (search.trim()) params.set('q', search.trim());
 
-      const res = await fetch(`/api/admin/generations?${params.toString()}`);
+      const res = await fetch(`/api/admin/generations?${params.toString()}`, { signal });
       if (res.ok) {
         const data = await res.json();
+        if (signal.aborted) return;
         setRecords(data.data || []);
         setPage(data.page || nextPage);
         setTotal(data.total || 0);
       } else {
         const data = await res.json().catch(() => ({}));
+        if (signal.aborted) return;
         toast({ title: '加载失败', description: data.error || '无法获取生成记录', variant: 'destructive' });
       }
     } catch (err) {
+      if (signal.aborted) return;
       toast({ title: '加载失败', description: err instanceof Error ? err.message : '无法获取生成记录', variant: 'destructive' });
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
-  }, [search, statusFilter, typeFilter]);
+  }, [latest, search, statusFilter, typeFilter]);
 
   useEffect(() => {
     const handle = setTimeout(() => {
       void loadRecords(1, true);
     }, 300);
-    return () => clearTimeout(handle);
-  }, [loadRecords, search, statusFilter, typeFilter]);
+    const current = latest;
+    return () => { clearTimeout(handle); current.current?.abort(); };
+  }, [latest, loadRecords, search, statusFilter, typeFilter]);
 
   const confirmDelete = async () => {
     if (!pendingDeleteId) return;
@@ -171,7 +179,7 @@ export default function GenerationsPage() {
   if (loading) {
     return (
       <div className="space-y-6">
-        <AdminHeader title="生成记录" description="管理所有用户的生成历史" />
+        <AdminHeader title="生成记录" subtitle="Generations" description="管理所有用户的生成历史" />
         <div className="flex h-48 items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -181,7 +189,7 @@ export default function GenerationsPage() {
 
   return (
     <div className="space-y-5">
-      <AdminHeader title="生成记录" description={`共 ${total} 条`} />
+      <AdminHeader title="生成记录" subtitle="Generations" description={`共 ${total} 条`} />
 
       <AdminToolbar>
         <AdminSearchInput

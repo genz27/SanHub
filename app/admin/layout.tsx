@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { FlowLines } from '@/components/ui/animated-background';
 import { AdminSidebar } from '@/components/admin/sidebar';
 import { AuthSessionProvider } from '@/components/providers/session-provider';
 
@@ -21,11 +22,12 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen relative">
+    <div className="app-frame admin-frame">
+      <FlowLines variant="app" />
       <AuthSessionProvider session={session}>
-        <div className="flex relative z-10">
+        <div className="flex relative mx-auto max-w-[1760px]">
           <AdminSidebar />
-          <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8 pt-16 lg:pt-8 min-h-screen">
+          <main className="min-w-0 flex-1 px-4 pb-10 pt-20 sm:px-6 lg:px-9 lg:pt-9 min-h-screen">
             {children}
           </main>
         </div>

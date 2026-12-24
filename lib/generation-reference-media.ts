@@ -3,7 +3,8 @@ import {
   putGenerationReferenceAsset,
 } from '@/lib/db/generation-reference-assets';
 
-const MAX_STORED_REFERENCE_IMAGES = 10;
+import { MAX_STORED_REFERENCE_IMAGES } from './media-input';
+
 const MAX_STORED_REFERENCE_URL_LENGTH = 2000;
 
 export function parseStoredReferenceImages(raw: unknown): string[] {

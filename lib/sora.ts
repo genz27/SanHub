@@ -1,6 +1,7 @@
 import type { SoraGenerateRequest } from '@/types';
 import { getVideoModelWithChannel } from './db/video-catalog-runtime';
 import { modelBase, supportsProvider } from './media-providers';
+import { videoReferenceLimits } from './video-references';
 import { appendImage, googleInteraction, imageBytes, imageUrl, nativeApi, waitForMedia } from './native-api';
 
 type VideoConfig = NonNullable<Awaited<ReturnType<typeof getVideoModelWithChannel>>>;
@@ -32,14 +33,23 @@ export async function generateNativeVideo(
   const { baseUrl, ratio, seconds, duration } = resolveVideoOptions(config, request);
   const { model: { apiModel: model }, channel, effectiveApiKey: apiKey } = config;
   const api = nativeApi({ ...channel, baseUrl, apiKey }, 'video');
-  const { prompt, files = [] } = request;
+  const { prompt, files = [], referenceVideos = [] } = request;
+  const limits = videoReferenceLimits(api.type, model, duration.value);
+  if (files.length > limits.images || referenceVideos.length > limits.videos ||
+      (referenceVideos.length && limits.edit && files.length)) throw new Error('Unsupported video references');
   const image = files[0];
   const result = (url: string) => ({ type: 'sora-video' as const, cost: duration.cost, url });
 
   if (api.type === 'vertex' && model.startsWith('veo-')) {
     const endpoint = baseUrl + '/publishers/google/models/' + encodeURIComponent(model);
     const operation = await api.json(endpoint + ':predictLongRunning', {
-      instances: [{ prompt, image: image ? { bytesBase64Encoded: imageBytes(image), mimeType: image.mimeType } : undefined }],
+      instances: [{
+        prompt,
+        image: files.length === 1 ? { bytesBase64Encoded: imageBytes(image), mimeType: image.mimeType } : undefined,
+        referenceImages: files.length > 1 ? files.map(file => ({
+          image: { bytesBase64Encoded: imageBytes(file), mimeType: file.mimeType }, referenceType: 'asset',
+        })) : undefined,
+      }],
       parameters: { aspectRatio: ratio, durationSeconds: seconds, sampleCount: 1 },
     });
     if (!operation.name) throw new Error('Missing Google operation name');
@@ -56,15 +66,18 @@ export async function generateNativeVideo(
   if (api.type === 'gemini' || api.type === 'vertex') {
     return result(await googleInteraction(api, model, prompt, files, {
       type: 'video', aspect_ratio: ratio, duration: seconds + 's',
-    }));
+    }, referenceVideos));
   }
 
   const endpoint = baseUrl + '/videos';
   if (api.type === 'xai') {
-    const job = await api.json(endpoint + '/generations', {
-      model, prompt, duration: seconds, aspect_ratio: ratio,
-      image: image ? { url: imageUrl(image) } : undefined,
-    });
+    const job = referenceVideos.length
+      ? await api.json(endpoint + '/edits', { model, prompt, video: { url: imageUrl(referenceVideos[0]) } })
+      : await api.json(endpoint + '/generations', {
+          model, prompt, duration: seconds, aspect_ratio: ratio,
+          image: files.length === 1 ? { url: imageUrl(image) } : undefined,
+          reference_images: files.length > 1 ? files.map(file => ({ url: imageUrl(file) })) : undefined,
+        });
     if (!job.request_id) throw new Error('Missing xAI request ID');
     return result(await waitForMedia(async () => {
       const task = await api.json(endpoint + '/' + encodeURIComponent(job.request_id));
@@ -78,6 +91,7 @@ export async function generateNativeVideo(
   if (api.type === 'meta') {
     body = {
       model, prompt, duration: seconds, ratio,
+      reference_videos: referenceVideos.length ? referenceVideos.map(file => ({ video_url: imageUrl(file) })) : undefined,
       reference_images: image ? files.map(file => ({ image_url: imageUrl(file) })) : undefined,
     };
   } else if (api.type === 'openai-video') {

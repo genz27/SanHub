@@ -78,6 +78,8 @@ export async function GET(request: NextRequest) {
       getUserGenerations(session.user.id, limit, offset, {
         kind,
         status,
+        query: searchParams.get('q') || undefined,
+        oldest: searchParams.get('order') === 'oldest',
       }),
       kind === 'image' ? null : getVideoProxyConfig(),
       includePending

@@ -10,6 +10,7 @@ import {
   AdminEmpty,
   AdminGhostButton,
   AdminHeader,
+  useListRequest,
   AdminPanel,
   AdminPill,
   AdminSearchInput,
@@ -59,7 +60,12 @@ export default function UsersPage() {
     return false;
   };
 
+  const latest = useListRequest();
   const loadUsers = useCallback(async (nextPage = 1, reset = false) => {
+    latest.current?.abort();
+    const controller = new AbortController();
+    latest.current = controller;
+    const { signal } = controller;
     try {
       if (reset) {
         setLoading(true);
@@ -73,32 +79,36 @@ export default function UsersPage() {
       const term = search.trim();
       if (term) params.set('q', term);
 
-      const res = await fetch(`/api/admin/users?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        const nextUsers: SafeUser[] = data.data || [];
-        setUsers(nextUsers);
-        setPage(data.page || nextPage);
-        setTotal(data.total || 0);
-        setSelectedUser((currentSelected) => {
-          if (!currentSelected) return null;
-          return nextUsers.find((user) => user.id === currentSelected.id) || null;
-        });
-      }
+      const res = await fetch(`/api/admin/users?${params.toString()}`, { signal });
+      if (!res.ok) throw new Error('加载用户失败');
+      const data = await res.json();
+      if (signal.aborted) return;
+      const nextUsers: SafeUser[] = data.data || [];
+      setUsers(nextUsers);
+      setPage(data.page || nextPage);
+      setTotal(data.total || 0);
+      setSelectedUser((currentSelected) => {
+        if (!currentSelected) return null;
+        return nextUsers.find((user) => user.id === currentSelected.id) || null;
+      });
     } catch (err) {
-      console.error('加载用户失败:', err);
+      if (signal.aborted) return;
+      toast({ title: '加载用户失败，请重试', variant: 'destructive' });
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
-  }, [search]);
+  }, [latest, search]);
 
   useEffect(() => {
     const handle = setTimeout(() => {
       void loadUsers(1, true);
     }, 300);
-    return () => clearTimeout(handle);
-  }, [loadUsers]);
+    const current = latest;
+    return () => { clearTimeout(handle); current.current?.abort(); };
+  }, [latest, loadUsers]);
 
   useEffect(() => {
     fetch('/api/admin/stats?days=2')
@@ -166,7 +176,7 @@ export default function UsersPage() {
   if (loading) {
     return (
       <div className="space-y-6">
-        <AdminHeader title="用户管理" description="管理用户账号、余额和权限" />
+        <AdminHeader title="用户管理" subtitle="Users" description="管理用户账号、余额和权限" />
         <div className="flex h-48 items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -177,7 +187,7 @@ export default function UsersPage() {
   return (
     <div className="space-y-5">
       <AdminHeader
-        title="用户管理"
+        title="用户管理" subtitle="Users"
         description={
           stats ? (
             <span>

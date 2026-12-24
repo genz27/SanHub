@@ -1,0 +1,20 @@
+.shell > header :global(.site-brand) { max-width: 42vw; font-size: 19px; gap: 8px; }
+.shell > header :global(.site-brand) svg { width: 23px; height: 23px; }
+
+.shell :global(.create-workspace) {
+  --input: 0 0% 8%;
+  --border: 0 0% 16%;
+  min-height: calc(100dvh - 100px);
+}
+
+.shell :global(.create-workspace .surface) {
+  border-radius: .65rem;
+  background: hsl(var(--card));
+  box-shadow: none;
+}
+
+@media (max-width: 1023px) {
+  .shell :global(.create-workspace) {
+    min-height: calc(100dvh - 164px - env(safe-area-inset-bottom));
+  }
+}

@@ -113,6 +113,12 @@ export default function HistoryPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'latest' | 'oldest'>('latest');
+  const [query, setQuery] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const timeout = setTimeout(() => setQuery(searchQuery.trim()), 300);
+    return () => clearTimeout(timeout);
+  }, [searchQuery]);
   const [deleting, setDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<{type: 'single'|'batch'|'all', id?: string} | null>(null);
   const requestRef = useRef<AbortController>();
@@ -153,6 +159,8 @@ export default function HistoryPage() {
         kind: requestKind,
         status: HISTORY_STATUS_FILTER,
       });
+      if (query) params.set('q', query);
+      if (sortOrder === 'oldest') params.set('order', sortOrder);
       if (includePending && !append && pageNum === 1) {
         params.set('includePending', 'true');
         params.set('pendingKind', 'all');
@@ -161,63 +169,64 @@ export default function HistoryPage() {
       const res = await fetch(`/api/user/history?${params.toString()}`, {
         cache: 'no-store', signal: controller.signal,
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (controller.signal.aborted) return;
-        const newGenerations = data.data || [];
-        const terminalIds = new Set<string>(
-          newGenerations
-            .filter((generation: Generation) => isTerminalGenerationStatus(generation.status))
-            .map((generation: Generation) => generation.id)
-        );
-        
-        if (append) {
-          setGenerations((prev) => mergeGenerationsById(prev, newGenerations));
-        } else {
-          setPage(pageNum);
-          setGenerations(mergeGenerationsById([], newGenerations));
-        }
+      if (!res.ok) throw new Error('Failed to fetch history');
+      const data = await res.json();
+      if (controller.signal.aborted) return;
+      setFailed(false);
+      setPage(pageNum);
+      const newGenerations = data.data || [];
+      const terminalIds = new Set<string>(
+        newGenerations
+          .filter((generation: Generation) => isTerminalGenerationStatus(generation.status))
+          .map((generation: Generation) => generation.id)
+      );
 
-        if (Array.isArray(data.pending)) {
-          const tasks: Task[] = data.pending.map((task: {
-            id: string;
-            prompt: string;
-            type: string;
-            status: string;
-            progress?: number;
-            modelId?: string;
-            model?: string;
-            createdAt: number;
-            updatedAt?: number;
-          }) => ({
-            id: task.id,
-            prompt: task.prompt,
-            type: task.type,
-            status: task.status as 'pending' | 'processing',
-            progress: typeof task.progress === 'number' ? task.progress : 0,
-            modelId: task.modelId,
-            model: task.model,
-            createdAt: task.createdAt,
-            updatedAt: task.updatedAt,
-          }));
-          setPendingTasks((prev) => replaceActiveTasks(prev, tasks));
-        } else if (terminalIds.size > 0) {
-          setPendingTasks((prev) =>
-            prev.filter((task) => !terminalIds.has(task.id))
-          );
-        }
-        
-        setHasMore(Boolean(data.hasMore ?? newGenerations.length === HISTORY_PAGE_SIZE));
+      if (append) {
+        setGenerations((prev) => mergeGenerationsById(prev, newGenerations));
+      } else {
+        setGenerations(mergeGenerationsById([], newGenerations));
+        setSelectedIds(prev => prev.size ? new Set(Array.from(prev).filter(id => terminalIds.has(id))) : prev);
       }
+
+      if (Array.isArray(data.pending)) {
+        const tasks: Task[] = data.pending.map((task: {
+          id: string;
+          prompt: string;
+          type: string;
+          status: string;
+          progress?: number;
+          modelId?: string;
+          model?: string;
+          createdAt: number;
+          updatedAt?: number;
+        }) => ({
+          id: task.id,
+          prompt: task.prompt,
+          type: task.type,
+          status: task.status as 'pending' | 'processing',
+          progress: typeof task.progress === 'number' ? task.progress : 0,
+          modelId: task.modelId,
+          model: task.model,
+          createdAt: task.createdAt,
+          updatedAt: task.updatedAt,
+        }));
+        setPendingTasks((prev) => replaceActiveTasks(prev, tasks));
+      } else if (terminalIds.size > 0) {
+        setPendingTasks((prev) =>
+          prev.filter((task) => !terminalIds.has(task.id))
+        );
+      }
+
+      setHasMore(Boolean(data.hasMore ?? newGenerations.length === HISTORY_PAGE_SIZE));
     } catch (err) {
-      if (!controller.signal.aborted) console.error('Failed to load history:', err);
+      if (!controller.signal.aborted) setFailed(true);
     } finally {
       if (controller.signal.aborted) return;
       loadingRef.current = false;
       setLoading(false);
       setLoadingMore(false);
     }
-  }, []);
+  }, [query, sortOrder]);
 
   useActiveMedia('all', pendingTasks, pending => {
     setPendingTasks(pending.filter((t): t is Task => t.status === 'pending' || t.status === 'processing'));
@@ -228,6 +237,8 @@ export default function HistoryPage() {
   const initialLoadRef = useRef(false);
   useEffect(() => {
     if (!session?.user?.id) return;
+    setSelectedIds(new Set());
+    setSelectMode(false);
     initialLoadRef.current = true;
     lastResyncAtRef.current = Date.now();
     lastLoadedHistoryKindRef.current = historyMediaKindRef.current;
@@ -318,7 +329,7 @@ export default function HistoryPage() {
       if (!res.ok) throw new Error(data.error);
       toast({ title: '清除成功', description: `已删除 ${data.deletedCount} 条失败记录` });
       setPage(1);
-      loadHistory(1);
+      void loadHistory(1, false, true);
     } catch (error) {
       toast({
         title: '清除失败',
@@ -360,7 +371,7 @@ export default function HistoryPage() {
       setSelectedIds(new Set());
       setSelectMode(false);
       setPage(1);
-      loadHistory(1);
+      void loadHistory(1, false, true);
     } catch (error) {
       toast({
         title: '删除失败',
@@ -380,7 +391,7 @@ export default function HistoryPage() {
       if (next.has(id)) {
         next.delete(id);
       } else {
-        next.add(id);
+        if (next.size < 100) next.add(id);
       }
       return next;
     });
@@ -388,10 +399,10 @@ export default function HistoryPage() {
 
   // 全选/取消全选
   const toggleSelectAll = () => {
-    if (selectedIds.size === filteredGenerations.length) {
+    if (selectedIds.size === Math.min(100, searchedGenerations.length)) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(filteredGenerations.map(g => g.id)));
+      setSelectedIds(new Set(searchedGenerations.slice(0, 100).map(g => g.id)));
     }
   };
 
@@ -434,11 +445,12 @@ export default function HistoryPage() {
     
     // Live Search
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
       result = result.filter(
         (g) =>
           (g.prompt || '').toLowerCase().includes(q) ||
-          (g.params?.model || '').toLowerCase().includes(q)
+          (g.params?.model || '').toLowerCase().includes(q) ||
+          (g.params?.modelName || '').toLowerCase().includes(q)
       );
     }
     
@@ -463,45 +475,42 @@ export default function HistoryPage() {
 
   return (
     <>
-      <div className="max-w-7xl mx-auto flex flex-col h-[calc(100vh-100px)] pb-20 lg:pb-8">
+      <div className="max-w-7xl mx-auto flex min-h-[600px] flex-col lg:h-[calc(100dvh-100px)] pt-2">
         {/* Header */}
         <div className="shrink-0 flex flex-col md:flex-row md:items-end md:justify-between gap-3 lg:gap-4 mb-4 select-none">
-          <div>
-            <h1 className="text-2xl lg:text-3xl font-extralight text-foreground">历史记录</h1>
-            <p className="text-foreground/50 text-xs lg:text-sm mt-0.5 font-light">查看和管理您的所有作品</p>
-          </div>
+          <div className="app-heading"><h1>历史记录</h1><em>History</em></div>
         </div>
 
         {/* Top Horizontal Stats Card */}
-        <div className="shrink-0 bg-card/40 border border-border/70 rounded-2xl p-4 flex justify-between items-center w-full mb-6 text-center select-none shadow-sm backdrop-blur-sm">
+        <div className="app-panel shrink-0 p-4 flex justify-between items-center w-full mb-5 text-center select-none tabular-nums">
           <div className="flex-1 min-w-0">
             <p className="text-xl sm:text-2xl font-medium tracking-tight">{stats.pending}</p>
-            <p className="text-[10px] sm:text-xs text-foreground/45 mt-1 font-light">进行中</p>
+            <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 font-light">进行中</p>
           </div>
           <div className="w-px h-6 bg-border/40 shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-xl sm:text-2xl font-light text-foreground">{stats.total}</p>
-            <p className="text-[10px] sm:text-xs text-foreground/45 mt-1 font-light">总作品</p>
+            <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 font-light">已加载</p>
           </div>
           <div className="w-px h-6 bg-border/40 shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-xl sm:text-2xl font-light text-foreground">{stats.videos}</p>
-            <p className="text-[10px] sm:text-xs text-foreground/45 mt-1 font-light">视频</p>
+            <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 font-light">视频</p>
           </div>
           <div className="w-px h-6 bg-border/40 shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-xl sm:text-2xl font-light text-foreground">{stats.images}</p>
-            <p className="text-[10px] sm:text-xs text-foreground/45 mt-1 font-light">图像</p>
+            <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 font-light">图像</p>
           </div>
         </div>
 
         {/* Filter Tabs & Actions */}
-        <div className="shrink-0 flex flex-row items-center justify-between gap-3 lg:gap-4 mb-4 select-none">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 lg:gap-4 mb-4 select-none">
           <div className="flex items-center gap-1.5 lg:gap-2 overflow-x-auto no-scrollbar -mx-2 px-2">
             {(['all', 'video', 'image'] as const).map((f) => (
               <button
                 key={f}
-                onClick={() => setFilter(f)}
+                aria-pressed={filter === f} onClick={() => setFilter(f)}
                 className={`px-4 py-1.5 rounded-full text-xs font-medium transition-all shrink-0 ${
                   filter === f
                     ? 'bg-foreground text-background shadow-md'
@@ -518,15 +527,15 @@ export default function HistoryPage() {
             {selectMode ? (
               <>
                 <button
-                  onClick={toggleSelectAll}
+                  disabled={!searchedGenerations.length} onClick={toggleSelectAll}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-card/60 text-foreground/60 rounded-full text-xs hover:bg-card/70 hover:text-foreground transition-all font-medium border border-border/80"
                 >
-                  {selectedIds.size === searchedGenerations.length ? (
+                  {selectedIds.size > 0 && selectedIds.size === Math.min(100, searchedGenerations.length) ? (
                     <CheckSquare className="w-3.5 h-3.5 text-sky-400" />
                   ) : (
                     <Square className="w-3.5 h-3.5" />
                   )}
-                  {selectedIds.size > 0 ? `已选 ${selectedIds.size}` : '全选'}
+                  {selectedIds.size > 0 ? `已选 ${selectedIds.size}` : searchedGenerations.length > 100 ? '选前 100 条' : '全选'}
                 </button>
                 <button
                   onClick={() => setShowDeleteConfirm({type: 'batch'})}
@@ -559,7 +568,8 @@ export default function HistoryPage() {
                 </button>
                 <button
                   onClick={() => setShowDeleteConfirm({type: 'all'})}
-                  disabled={completedGenerations.length === 0 || deleting}
+                  hidden={!!searchQuery || filter !== 'all'}
+                  disabled={!!searchQuery || filter !== 'all' || completedGenerations.length === 0 || deleting}
                   className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-red-500/10 border border-red-500/20 text-red-400 rounded-full text-xs hover:bg-red-500/20 transition-all disabled:opacity-50 font-medium"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -582,15 +592,17 @@ export default function HistoryPage() {
               type="text"
               placeholder="搜索作品..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-9 pl-9 pr-4 text-xs bg-card/50 border border-border/70 hover:border-border rounded-lg outline-none focus:ring-1 focus:ring-sky-500/30 text-foreground placeholder:text-foreground/30 transition-all"
+              maxLength={128}
+              aria-label="搜索作品"
+              onChange={e => { setSelectedIds(new Set()); setSearchQuery(e.target.value); }}
+              className="app-field !pl-10"
             />
           </div>
-          <div className="w-[110px] shrink-0 select-none">
+          <div className="w-[120px] shrink-0 select-none">
             <select
               value={sortOrder}
               onChange={(e) => setSortOrder(e.target.value as 'latest' | 'oldest')}
-              className="w-full h-9 px-3 text-xs bg-card/50 border border-border/70 hover:border-border rounded-lg outline-none focus:ring-1 focus:ring-sky-500/30 text-foreground/80 cursor-pointer appearance-none transition-all"
+              className="app-field cursor-pointer appearance-none"
               style={{
                 backgroundImage: `url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%23ffffff' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E")`,
                 backgroundPosition: 'right 0.5rem center',
@@ -606,8 +618,9 @@ export default function HistoryPage() {
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 min-h-0 bg-card/25 border border-border/50 rounded-2xl overflow-hidden backdrop-blur-sm flex flex-col shadow-sm">
+        <div className="app-panel flex-1 min-h-0 overflow-hidden flex flex-col">
           <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+            {failed && !loading && <button className="app-secondary mb-3" onClick={() => void loadHistory(1, false, true, undefined, true)}>获取记录失败，点击重试</button>}
             {loading ? (
               <div className="space-y-3">
                 {Array.from({ length: 4 }).map((_, i) => (
@@ -622,7 +635,7 @@ export default function HistoryPage() {
                 ))}
               </div>
             ) : searchedGenerations.length === 0 && filteredTasks.length === 0 ? (
-              <EmptyState icon={<History className="w-16 h-16" />} title="暂无历史记录" description="创作的作品会显示在这里" />
+              <EmptyState icon={<History className="w-16 h-16" />} title={searchQuery ? '没有匹配的作品' : '暂无历史记录'} description={searchQuery ? '试试其他提示词或模型名称' : '创作的作品会显示在这里'} />
             ) : (
               <HistoryMediaList
                 tasks={filteredTasks}
@@ -647,10 +660,9 @@ export default function HistoryPage() {
               <button
                 onClick={() => {
                   const nextPage = page + 1;
-                  setPage(nextPage);
                   loadHistory(nextPage, true, false, historyMediaKind);
                 }}
-                disabled={loadingMore}
+                disabled={loading || loadingMore || !!failed || query !== searchQuery.trim()}
                 className="px-4 py-2 rounded-lg bg-card/60 border border-border/70 text-foreground/70 text-sm hover:text-foreground hover:border-border transition disabled:opacity-50"
               >
                 {loadingMore ? (
@@ -704,7 +716,7 @@ export default function HistoryPage() {
           variant = 'danger';
         } else {
           title = '确认清理';
-          message = '确定要一键清理所有已完成作品吗？进行中的任务不会被删除。';
+          message = '将清理全部图片和视频记录，包括失败和已取消的任务。进行中的任务会保留，清理后无法撤销。';
           confirmLabel = '确认清理';
           variant = 'danger';
         }
