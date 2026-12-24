@@ -1,3 +1,4 @@
+import { generationFailure } from '@/lib/provider-error';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -40,7 +41,7 @@ async function runImage(
     await updateGeneration(id, { status: 'completed', resultUrl, params: { ...metadata, progress: 100 } }, userId);
   } catch (error) {
     await failOrCancelGeneration(id, userId, generation.cost, 'failed',
-      error instanceof Error ? error.message : 'Image generation failed');
+      generationFailure(id, 'image', error));
   }
 }
 

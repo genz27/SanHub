@@ -45,6 +45,8 @@ interface GenerationRecord {
   resultUrl: string;
   cost: number;
   status: string;
+  errorMessage?: string;
+  balanceRefunded?: boolean;
   createdAt: number;
 }
 
@@ -73,6 +75,11 @@ function statusTone(status: string): 'success' | 'warning' | 'info' | 'danger' |
   if (status === 'processing') return 'info';
   if (status === 'failed') return 'danger';
   return 'neutral';
+}
+
+function costLabel(record: GenerationRecord) {
+  if (record.balanceRefunded) return '已退回 ' + record.cost;
+  return record.cost ? '-' + record.cost : '0';
 }
 
 function statusLabel(status: string): string {
@@ -246,9 +253,14 @@ export default function GenerationsPage() {
                   </AdminTd>
                   <AdminTd>
                     <AdminPill tone={statusTone(record.status)}>{statusLabel(record.status)}</AdminPill>
+                    {record.status === 'failed' && record.errorMessage && (
+                      <p className="mt-1 max-w-52 truncate text-xs text-red-400" title={record.errorMessage}>
+                        {record.errorMessage.split('\n')[0]}
+                      </p>
+                    )}
                   </AdminTd>
                   <AdminTd align="right">
-                    <span className="text-muted-foreground">-{record.cost}</span>
+                    <span className="text-muted-foreground">{costLabel(record)}</span>
                   </AdminTd>
                   <AdminTd align="right">
                     <div className="flex justify-end gap-2" onClick={(event) => event.stopPropagation()}>
@@ -315,10 +327,17 @@ export default function GenerationsPage() {
               <div>
                 <p className="text-xs text-muted-foreground">状态 / 积分</p>
                 <p className="mt-1">
-                  {statusLabel(selected.status)} · -{selected.cost}
+                  {statusLabel(selected.status)} · {costLabel(selected)}
                 </p>
               </div>
             </div>
+            {selected.status === 'failed' && (
+              <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-3">
+                <p className="text-xs font-medium text-red-400">错误详情</p>
+                <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{selected.errorMessage || '未记录失败原因'}</p>
+                <p className="mt-2 break-all text-xs text-muted-foreground">任务编号 {selected.id}</p>
+              </div>
+            )}
             <div>
               <p className="text-xs text-muted-foreground">提示词</p>
               <p className="mt-2 whitespace-pre-wrap rounded-md border border-border bg-background p-3 text-foreground">

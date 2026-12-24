@@ -40,6 +40,7 @@ type ResponseLike = {
   ok: boolean;
   status: number;
   headers: ResponseHeaders;
+  body?: { cancel(): Promise<void> } | null;
   arrayBuffer: () => Promise<ArrayBuffer>;
 };
 
@@ -66,7 +67,8 @@ function getBackoffDelay(attempt: number, baseDelayMs: number, maxDelayMs: numbe
 
 async function drainResponse(response: ResponseLike): Promise<void> {
   try {
-    await response.arrayBuffer();
+    if (response.body) await response.body.cancel();
+    else await response.arrayBuffer();
   } catch {
     // ignore
   }

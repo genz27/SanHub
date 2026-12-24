@@ -20,6 +20,7 @@ import { displayPromptTitle, isRegionEditPrompt } from '@/lib/region-edit-docume
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
 
 type FailedTask = {
+  id: string;
   status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
   createdAt: number;
   errorMessage?: string;
@@ -317,7 +318,7 @@ export function ResultGalleryLightbox({
           aria-labelledby="error-modal-title"
         >
           <div
-            className="bg-card/95 border border-red-500/30 rounded-2xl p-6 w-full max-w-md"
+            className="bg-card/95 border border-red-500/30 rounded-2xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center gap-3 mb-4">
@@ -338,9 +339,10 @@ export function ResultGalleryLightbox({
               <div>
                 <p className="text-xs text-foreground/50 mb-1">错误详情</p>
                 <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg">
-                  <p className="text-sm text-red-300 whitespace-pre-wrap break-words">
+                  <p className="text-sm text-red-300 whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {selectedFailedTask.errorMessage}
                   </p>
+                  <p className="mt-2 text-xs text-muted-foreground break-all">任务编号 {selectedFailedTask.id}</p>
                 </div>
               </div>
 

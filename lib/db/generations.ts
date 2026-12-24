@@ -54,7 +54,7 @@ export async function getAllGenerations(options: {
     ),
     db.execute(
       `SELECT
-         g.id, g.user_id, g.type, g.prompt, g.cost, g.status, g.error_message,
+         g.id, g.user_id, g.type, g.prompt, g.cost, g.status, g.error_message, g.balance_refunded,
          g.created_at, g.updated_at,
          CASE
            WHEN g.result_url IS NULL OR g.result_url = '' THEN NULL
@@ -102,6 +102,7 @@ export async function getAllGenerations(options: {
     cost: row.cost,
     status: row.status || 'completed',
     errorMessage: row.error_message,
+    balanceRefunded: Number(row.balance_refunded) === 1,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at || row.created_at),
     };

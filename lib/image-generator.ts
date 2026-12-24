@@ -32,7 +32,7 @@ export async function generateImage(request: ImageGenerateRequest, resolved?: Co
   const size = request.size === 'auto' ? 'auto' : normalizePixelSize(request.size) || normalizePixelSize(target.size);
   const { costPerGeneration: cost } = model;
 
-  const api = nativeApi({ ...channel, baseUrl, apiKey }, 'image');
+  const api = nativeApi({ ...channel, baseUrl, apiKey }, 'image', request.prompt);
   if (channel.type === 'modelscope') {
     const { generateWithModelScope } = await import('./image-modelscope');
     return { type: 'zimage-image', url: await generateWithModelScope(api, id, request, size), cost };

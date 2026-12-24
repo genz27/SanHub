@@ -1,10 +1,11 @@
 import { apiBase, supportsProvider, type MediaKind } from './media-providers';
 import { fetchWithRetry } from './http-retry';
+import { httpFailure, ProviderError, providerException, type ProviderStage } from './provider-error';
 import { getNextApiKey } from './image-generator-shared';
 
 type Connection = { id: string; type: string; baseUrl: string; apiKey: string };
 
-export function nativeApi(channel: Connection, kind: MediaKind) {
+export function nativeApi(channel: Connection, kind: MediaKind, prompt?: string) {
   const { type } = channel;
   if (!supportsProvider(type, kind)) throw new Error('Unsupported media provider');
   const base = apiBase(type, channel.baseUrl);
@@ -12,6 +13,15 @@ export function nativeApi(channel: Connection, kind: MediaKind) {
   const key = keys.length === 1 ? keys[0] : getNextApiKey(channel.apiKey, channel.id);
   const headers: Record<string, string> = type === 'gemini'
     ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key };
+
+  const secrets = [...keys, prompt ?? ''].filter(Boolean).sort((a, b) => b.length - a.length);
+  function context(url: string, body?: object, readOnly = false) {
+    const path = new URL(url).pathname;
+    const stage: ProviderStage = body ? (readOnly ? 'status' : 'submit')
+      : path.endsWith('/models') ? 'models'
+        : path.endsWith('/content') ? 'content' : 'status';
+    return { provider: type, kind, stage, secrets };
+  }
 
   async function send(url: string, body?: object, readOnly = false) {
     if (new URL(url).origin !== new URL(base).origin) throw new Error('Invalid provider origin');
@@ -32,16 +42,28 @@ export function nativeApi(channel: Connection, kind: MediaKind) {
       body: form ? body : body ? JSON.stringify(body) : undefined,
     });
     // Never replay creation after an ambiguous timeout or a failed status read.
-    const response = await fetchWithRetry(fetch, url, init, { attempts: body && !readOnly ? 1 : 3 });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(type + ' API HTTP ' + response.status);
+    const info = context(url, body, readOnly);
+    const response = await fetchWithRetry(fetch, url, init, { attempts: body && !readOnly ? 1 : 3 })
+      .catch(error => { throw providerException(info, error); });
+    if (!response.ok) throw await httpFailure(info, response);
+    if (info.stage === 'content' && /json|text\/html/i.test(response.headers.get('content-type') ?? '')) {
+      throw await httpFailure(info, response);
     }
     return response;
   }
 
   async function json(url: string, body?: object, readOnly = false) {
-    return (await send(url, body, readOnly)).json();
+    const response = await send(url, body, readOnly);
+    const info = context(url, body, readOnly);
+    const data = await response.json().catch(() => {
+      throw new ProviderError(info, '上游返回了无法解析的 JSON', response);
+    });
+    if (!data || typeof data !== 'object') throw new ProviderError(info, '上游返回了无效的数据结构', response);
+    const status = String(data.status ?? data.task_status).toLowerCase();
+    if (data.error || data.success === false || ['failed', 'cancelled', 'canceled', 'expired', 'error'].includes(status)) {
+      throw new ProviderError(info, '上游任务失败，未提供具体原因', response, data);
+    }
+    return data;
   }
   return { type, base, send, json };
 }

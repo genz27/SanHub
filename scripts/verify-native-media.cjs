@@ -144,11 +144,81 @@ test('Meta MP4, xAI polling, Google Omni, Cloud Veo and custom Videos', async t 
   assert.throws(() => resolveVideoOptions(config('meta', 'muse-video-2.0', 'video'), { duration: '1s' }));
 });
 
-test('an upstream failure is not replayed and does not expose provider details', async t => {
-  const calls = fixture(t, new Response('fixture secret', { status: 503 }));
-  await assert.rejects(generateImage({ modelId: 'm', prompt: 'test' }, config('meta','muse-image-2.0')),
-    { message: 'meta API HTTP 503' });
+test('submission failures include safe context and never replay billable requests', async t => {
+  const calls = fixture(t, Response.json({
+    error: { message: 'Bad input size 12x12 for fixture', code: 'bad_size' },
+    prompt: 'do not echo this', debug: 'fixture', api_key: 'discard-me',
+  }, { status: 502, headers: { 'x-request-id': 'req_123' } }));
+  await assert.rejects(generateImage({ modelId: 'm', prompt: 'do not echo this' }, config('meta', 'muse-image-2.0')),
+    { message: 'Meta · 图片 · 提交生成 · HTTP 502\nBad input size 12x12 for [redacted]\n错误码 bad_size\n请求编号 req_123' });
   assert.equal(calls.length, 1);
+});
+
+test('temporary video status and content errors do not replay submission', async t => {
+  const { nativeApi } = require('../lib/native-api');
+  const error = () => Response.json({ detail: 'No video available yet' }, { status: 502 });
+  const calls = fixture(t, error(), error(), error(), error(), error(), error());
+  const api = nativeApi({ type: 'meta', id: 'test', baseUrl: address, apiKey: 'fixture' }, 'video');
+  const uri = api.base + '/videos/private-id';
+  await assert.rejects(api.json(uri), { message: 'Meta · 视频 · 查询进度 · HTTP 502\nNo video available yet' });
+  await assert.rejects(api.send(uri + '/content'), { message: 'Meta · 视频 · 下载成品 · HTTP 502\nNo video available yet' });
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every(c => !c.body));
+});
+
+test('provider-level failure on HTTP 200 includes the nested code, reason and trace', async t => {
+  const cfg = config('meta', 'muse-video-2.0', 'video');
+  const calls = fixture(t, { status: 'failed', error: { message: 'Frame rate must be 24', code: 20, fbtrace_id: 'trace-a' } });
+  await assert.rejects(generateNativeVideo({ prompt: 'example', duration: '4s', aspectRatio: '16:9' }, undefined, cfg),
+    { message: 'Meta · 视频 · 提交生成 · HTTP 200\nFrame rate must be 24\n错误码 20\n请求编号 trace-a' });
+  assert.equal(calls.length, 1);
+});
+
+test('gateway errors do not expose credentials, HTML, large bodies, URLs or user inputs', async t => {
+  const { nativeApi } = require('../lib/native-api');
+  const api = nativeApi({ type: 'meta', id: 'test', baseUrl: address, apiKey: 'fixture' }, 'image', 'private text');
+  const calls = fixture(t,
+    new Response('fixture secret', {status: 503}),
+    new Response('<html>Private server error</html>', { status: 502, headers: { 'content-type': 'text/html' } }),
+    new Response('hidden'.repeat(3000), { status: 502 }),
+    Response.json({ detail: 'Authorization: Bearer abc123' }, {status: 400, headers: {'x-request-id':'fixture'}}),
+    Response.json({ message: 'Failed for private text https://private.test/?signature=abc user@example.test data:image/jpeg;base64,abc' }, {status: 400}),
+    new Response('Bad Gateway', {status: 502}));
+  for (let i = 0; i < 4; i++) {
+    await assert.rejects(api.json(api.base + '/images/generations', {}), /提交生成 · HTTP \d{3}\n上游未返回可展示的错误详情$/);
+  }
+  await assert.rejects(api.json(api.base + '/images/generations', {}),
+    { message: 'Meta · 图片 · 提交生成 · HTTP 400\nFailed for [redacted] [redacted] [redacted] [redacted]' });
+  await assert.rejects(api.json(api.base + '/images/generations', {}), /HTTP 502\nBad Gateway$/);
+  assert.equal(calls.length, 6);
+});
+
+test('stored, logged and service video errors agree without serializing the original exception', async t => {
+  const { generationFailure, ProviderError } = require('../lib/provider-error');
+  const { videoStatus } = require('../lib/v1-media');
+  const lines = [];
+  t.mock.method(console, 'error', (...args) => lines.push(args.join(' ')));
+  const error = new ProviderError({provider:'meta',kind:'video',stage:'status',secrets:['fixture']},
+    'failed',new Response(null,{status:502}),{message:'Gateway timeout for fixture'});
+  const message = generationFailure('local-job', 'video', error);
+  assert.equal(message, 'Meta · 视频 · 查询进度 · HTTP 502\nGateway timeout for [redacted]');
+  const reply = videoStatus({id:'local-job',params:{},status:'failed',errorMessage:message,createdAt:0});
+  assert.equal(reply.error.message, message);
+  assert.match(lines[0], /local-job/);
+  assert.match(lines[0], /HTTP 502/);
+  assert.doesNotMatch(lines[0], /fixture/);
+  assert.equal(generationFailure('other-job', 'video', new Error('SQL password')), 'Video generation failed');
+  assert.doesNotMatch(lines[1], /password/);
+});
+
+test('network exceptions preserve the failed stage and a bounded transport code', async t => {
+  const { nativeApi } = require('../lib/native-api');
+  t.mock.method(global, 'fetch', async () => {
+    throw new TypeError('fetch failed at private endpoint', {cause: {code: 'ECONNRESET'}});
+  });
+  const api = nativeApi({ type: 'meta', id: 'test', baseUrl: address, apiKey: 'fixture' }, 'video');
+  await assert.rejects(api.json(api.base + '/videos', {}),
+    {message:'Meta · 视频 · 提交生成\n无法连接上游服务\n错误码 ECONNRESET'});
 });
 
 test('in-flight reads cannot resurrect an invalidated cache entry', async () => {
@@ -307,6 +377,38 @@ test('history search and sort cover unloaded pages, isolate accounts and keep th
   assert.equal((await list({ query: 'fixture' }))[0].id, last.id);
   assert.equal((await list({ query: 'missing' })).length, 0);
   assert.equal((await list({}))[0].id, last.id);
+});
+
+test('one failed Meta submission records identical details for owner and admin and refunds once', async t => {
+  const { runVideo } = require('../lib/video-task');
+  const { getAllGenerations } = require('../lib/db/generations');
+  const { getUserGenerations } = require('../lib/db/generation-list-reads');
+  await ensureDatabase();
+  const db = getAdapter();
+  const userId = randomUUID();
+  await db.execute('INSERT INTO users (id,email,password,name,balance,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+    [userId, 'diagnostic@example.test', 'unused', 'Example', 100, 1, 1]);
+  const generation = await saveGeneration({
+    userId, type: 'sora-video', prompt: 'sample', params: {}, cost: 20,
+    resultUrl: '', balancePrecharged: true, status: 'pending',
+  }, true);
+  const calls = fixture(t, Response.json({ error: { code: 'bad_gateway', message: 'Upstream timed out' } },
+    { status: 502, headers: { 'x-request-id': 'example-42' } }));
+  const log = t.mock.method(console, 'error', () => {});
+  const cfg = config('meta', 'muse-video-2.0', 'video');
+  await runVideo(generation, {prompt: 'sample', duration: '4s', aspectRatio: '16:9'}, cfg, address);
+  const owner = await getGenerationStatus(generation.id);
+  assert.equal(owner.status, 'failed');
+  assert.match(owner.errorMessage, /提交生成 · HTTP 502\nUpstream timed out\n错误码 bad_gateway\n请求编号 example-42/);
+  const admin = (await getAllGenerations({userId})).generations[0];
+  assert.equal(admin.errorMessage, owner.errorMessage);
+  assert.equal(admin.balanceRefunded, true);
+  const feed = await getUserGenerations(userId, 10, 0, {status:'feed'});
+  assert.equal(feed[0].errorMessage, owner.errorMessage);
+  assert.equal(JSON.parse(log.mock.calls[0].arguments[1]).message, owner.errorMessage);
+  assert.equal(await failOrCancelGeneration(generation.id, userId, 20, 'failed'), false);
+  assert.equal((await db.execute('SELECT balance FROM users WHERE id=?', [userId]))[0][0].balance, 100);
+  assert.equal(calls.length, 1);
 });
 
 test('SQLite: concurrent debit, rollback, monotonic progress, exactly one refund and daily limit', async () => {
