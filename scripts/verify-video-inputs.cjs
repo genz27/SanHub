@@ -6,9 +6,9 @@ const { NextRequest } = require('next/server');
 const { videoCatalogFeatures, videoCatalogOptions } = require('../lib/db/video-catalog-parse');
 const { modelBase, videoDefaults } = require('../lib/media-providers');
 const { generateNativeVideo, resolveVideoOptions } = require('../lib/sora');
-const { readVideo, validateVideoImages, videoSubmission } = require('../lib/video-upload');
+const { boundedVideoBody, readVideo, validateVideoImages, videoSubmission } = require('../lib/video-upload');
 const {
-  videoReferenceLimits, videoOutputOptions, videoPromptError, referenceError, MUSE_VIDEO_SIZES,
+  formatUploadLimit, videoReferenceLimits, videoOutputOptions, videoPromptError, referenceError, MUSE_VIDEO_SIZES,
 } = require('../lib/video-references');
 
 const muse = 'muse-video-2.0';
@@ -28,6 +28,24 @@ function config(type = 'meta', apiModel = muse) {
     effectiveBaseUrl: type === 'vertex' ? address + '/v1/projects/demo/locations/global' : address,
   };
 }
+
+test('100 MB raw upload budget is shared by image and video forms with separate multipart headroom', async () => {
+  const { imageInputMaxBytes } = require('../lib/image-capabilities');
+  const max = 100_000_000;
+  assert.equal(meta.maxBytes, max);
+  assert.equal(formatUploadLimit(meta.maxBytes), '100 MB');
+  assert.equal(referenceError(meta, 1, [4], max), undefined);
+  assert.match(referenceError(meta, 1, [4], max + 1), /too large/);
+  assert.equal(imageInputMaxBytes('meta', 'muse-image-2.0'), max);
+  assert.equal(imageInputMaxBytes('vertex', 'gemini-nano-banana-3'), max);
+  assert.equal(formatUploadLimit(videoReferenceLimits('gemini', omni).maxBytes), '14 MiB');
+  assert.equal(formatUploadLimit(imageInputMaxBytes('gemini', 'gemini-nano-banana-3')), '14 MiB');
+  const req = length => new Request(address, {
+    method: 'POST', body: 'test', headers: { 'Content-Length': String(length) },
+  });
+  assert.equal(await boundedVideoBody(req(max + 8192)).text(), 'test');
+  assert.throws(() => boundedVideoBody(req(max + 1048577)), /body size/);
+});
 
 test('imports expose supported defaults and existing catalogs preserve priced durations', () => {
   const initial = videoDefaults('meta', muse);

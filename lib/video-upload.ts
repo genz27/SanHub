@@ -32,6 +32,7 @@ export function videoReferenceDigest(files: { mimeType: string; data: string }[]
 }
 
 export function boundedVideoBody(request: Request) {
+  // Multipart boundaries, prompt and options are separate from the raw file budget.
   const max = MAX_VIDEO_INPUT_BYTES + 1024 * 1024;
   if (Number(request.headers.get('content-length')) > max || !request.body) throw new Error('Invalid body size');
   let bytes = 0;
@@ -53,6 +54,9 @@ export async function videoSubmission(request: Request, maxVideos = 5) {
     return { data, videos: [] as Blob[] };
   }
   const form = await body.formData();
+  let total = 0;
+  form.forEach(field => { if (field instanceof Blob) total += field.size; });
+  if (total > MAX_VIDEO_INPUT_BYTES) throw new VideoInputError('Reference files too large');
   const data = Object.fromEntries(form);
   const images = form.getAll('files');
   const videos = form.getAll('referenceVideos');

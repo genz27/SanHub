@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useEffect, type ReactNode } from 'react';
+import { useRef, useEffect, type ComponentProps, type ReactNode } from 'react';
+import { CustomSelect } from '@/components/ui/select-custom';
 import { cn } from '@/lib/utils';
 
 export function useListRequest() {
@@ -67,24 +68,8 @@ export function AdminSearchInput({
   );
 }
 
-export function AdminSelect({
-  value,
-  onChange,
-  children,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <select
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className="app-field sm:!w-auto"
-    >
-      {children}
-    </select>
-  );
+export function AdminSelect({ className, ...props }: ComponentProps<typeof CustomSelect>) {
+  return <CustomSelect {...props} className={cn('min-h-[46px] w-full sm:w-32', className)} />;
 }
 
 export function AdminPanel({ children, className }: { children: ReactNode; className?: string }) {

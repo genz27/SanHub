@@ -2,7 +2,7 @@
 
 import { useRef } from 'react';
 import { Film, Plus, X } from 'lucide-react';
-import { videoSizeError, type VideoLimits } from '@/lib/video-references';
+import { formatUploadLimit, videoSizeError, type VideoLimits } from '@/lib/video-references';
 import { toast } from '@/components/ui/toaster';
 
 export type Clip = { file: File; preview: string; seconds: number };
@@ -52,7 +52,7 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy }: 
     }
     if (list.reduce((bytes, file) => bytes + file.size, 0) +
         clips.reduce((bytes, item) => bytes + item.file.size, 0) > limits.maxBytes) {
-      toast({ title: '本站素材合计上限为 ' + limits.maxBytes / 1024 / 1024 + ' MiB', variant: 'destructive' });
+      toast({ title: '本站素材合计上限为 ' + formatUploadLimit(limits.maxBytes), variant: 'destructive' });
       return;
     }
     busy.current = true;

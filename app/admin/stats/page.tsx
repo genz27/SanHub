@@ -2,8 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { BarChart3, Users, Zap, Loader2 } from 'lucide-react';
+import { CustomSelect } from '@/components/ui/select-custom';
 import type { StatsOverview } from '@/types';
 import { formatBalance } from '@/lib/utils';
+
+const DAY_OPTIONS = [7, 30, 90].map((days) => ({ value: String(days), label: `最近 ${days} 天` }));
 
 // Calculate nice Y-axis ticks
 function calcYAxisTicks(max: number): number[] {
@@ -37,7 +40,7 @@ export default function StatsPage() {
     return () => controller.abort();
   }, [days, attempt]);
 
-  if (loading) return <div className="flex h-64 items-center justify-center"><Loader2 className="animate-spin" /></div>;
+  if (loading && !stats) return <div className="flex h-64 items-center justify-center"><Loader2 className="animate-spin" /></div>;
   if (!stats) return <button className="app-secondary" onClick={() => setAttempt(value => value + 1)}>统计加载失败，点击重试</button>;
 
   const maxGen = Math.max(...stats.dailyStats.map(d => d.generations), 1);
@@ -58,20 +61,18 @@ export default function StatsPage() {
   ].filter(item => item.count).map(item => ({ ...item, percent: Math.round(item.count / total * 100) }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" aria-busy={loading}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="app-heading"><h1>数据统计</h1><em>Analytics</em></div>
+          <div className="app-heading"><h1>数据统计</h1><em>Analytics</em>{loading && <Loader2 className="h-4 w-4 animate-spin" />}</div>
         </div>
-        <select
-          value={days}
-          onChange={(e) => setDays(Number(e.target.value))}
-          className="px-4 py-2 bg-card/70 border border-border/70 rounded-xl text-foreground focus:outline-none focus:border-border/70 [&>option]:bg-card/95 [&>option]:text-foreground"
-        >
-          <option value={7}>最近 7 天</option>
-          <option value={30}>最近 30 天</option>
-          <option value={90}>最近 90 天</option>
-        </select>
+        <CustomSelect
+          label="统计时间范围"
+          value={String(days)}
+          onValueChange={(value) => setDays(Number(value))}
+          options={DAY_OPTIONS}
+          className="min-h-[42px] w-full px-4 sm:w-36"
+        />
       </div>
 
       {/* Overview Cards */}

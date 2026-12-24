@@ -2,7 +2,6 @@
 /* eslint-disable @next/next/no-img-element */
 
 import {
-  ChevronDown,
   Download,
   FileText,
   Image as ImageIcon,
@@ -15,6 +14,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { CustomSelect } from '@/components/ui/select-custom';
 import type {
   ChatModel,
   SafeImageModel,
@@ -23,6 +23,23 @@ import type {
   WorkspaceNode,
 } from '@/types';
 import { CHAT_MAX_LENGTH, type PromptTemplate } from './types';
+
+function NodeSelect(props: React.ComponentProps<typeof CustomSelect> & { label: string }) {
+  // The menu lives in a portal. Its events still bubble through the canvas in React.
+  return (
+    <div
+      className="min-w-0 space-y-1"
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => event.stopPropagation()}
+      onWheel={event => {
+        if (!event.currentTarget.contains(event.target as Node)) event.stopPropagation();
+      }}
+    >
+      <span className="block text-[10px] uppercase tracking-wider text-foreground/40">{props.label}</span>
+      <CustomSelect {...props} className="min-w-0 px-2 py-2 text-xs disabled:opacity-40" />
+    </div>
+  );
+}
 
 export interface WorkspaceNodeCardProps {
   node: WorkspaceNode;
@@ -143,53 +160,39 @@ export function WorkspaceNodeCard({
       <div className="relative p-3 space-y-3 text-xs text-foreground/70">
         {node.type === 'prompt-template' && (
           <>
-            <div className="space-y-1">
-              <label className="text-[10px] uppercase tracking-wider text-foreground/40">模板</label>
-              <div className="relative">
-                <select
-                  value={node.data.templateId || ''}
-                  onChange={(e) => {
-                    const templateId = e.target.value;
-                    if (!templateId) {
-                      onUpdateNodeData(node.id, { templateId: '', templateOutput: '' });
-                      return;
-                    }
-                    const template = promptTemplates.find((item) => item.id === templateId);
-                    if (template?.content) {
-                      onUpdateNodeData(node.id, {
-                        templateId,
-                        templateOutput: template.content,
-                      });
-                      return;
-                    }
-                    onUpdateNodeData(node.id, { templateId, templateOutput: '' });
-                    void (async () => {
-                      try {
-                        const res = await fetch(`/api/prompts?id=${encodeURIComponent(templateId)}`);
-                        if (!res.ok) return;
-                        const data = await res.json();
-                        const content = data.data?.content || '';
-                        onPromptTemplateLoaded(templateId, content);
-                        onUpdateNodeData(node.id, { templateId, templateOutput: content });
-                      } catch (error) {
-                        console.error('Failed to load prompt template:', error);
-                      }
-                    })();
-                  }}
-                  className="w-full px-2 py-2 bg-card/60 border border-border/70 rounded-lg text-foreground focus:outline-none focus:border-border"
-                >
-                  <option value="" className="bg-card/95">
-                    选择模板...
-                  </option>
-                  {promptTemplates.map((template) => (
-                    <option key={template.id} value={template.id} className="bg-card/95">
-                      {template.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3 h-3 text-foreground/30 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
+            <NodeSelect
+              label="模板"
+              value={node.data.templateId || ''}
+              placeholder="选择模板..."
+              options={[
+                { value: '', label: '选择模板...' },
+                ...promptTemplates.map(template => ({ value: template.id, label: template.name })),
+              ]}
+              onValueChange={templateId => {
+                if (!templateId) {
+                  onUpdateNodeData(node.id, { templateId: '', templateOutput: '' });
+                  return;
+                }
+                const template = promptTemplates.find(item => item.id === templateId);
+                if (template?.content) {
+                  onUpdateNodeData(node.id, { templateId, templateOutput: template.content });
+                  return;
+                }
+                onUpdateNodeData(node.id, { templateId, templateOutput: '' });
+                void (async () => {
+                  try {
+                    const res = await fetch(`/api/prompts?id=${encodeURIComponent(templateId)}`);
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    const content = data.data?.content || '';
+                    onPromptTemplateLoaded(templateId, content);
+                    onUpdateNodeData(node.id, { templateId, templateOutput: content });
+                  } catch (error) {
+                    console.error('Failed to load prompt template:', error);
+                  }
+                })();
+              }}
+            />
             {promptTemplates.length === 0 && (
               <div className="text-[10px] text-foreground/40">
                 暂无模板，请在 data/prompts 目录添加 .txt 文件
@@ -206,29 +209,15 @@ export function WorkspaceNodeCard({
 
         {node.type === 'chat' && (
           <>
-            <div className="space-y-1">
-              <label className="text-[10px] uppercase tracking-wider text-foreground/40">聊天模型</label>
-              <div className="relative">
-                <select
-                  value={node.data.chatModelId || ''}
-                  onChange={(e) => onUpdateNodeData(node.id, { chatModelId: e.target.value })}
-                  className="w-full px-2 py-2 bg-card/60 border border-border/70 rounded-lg text-foreground focus:outline-none focus:border-border"
-                >
-                  {chatModels.length === 0 ? (
-                    <option value="" className="bg-card/95">
-                      无可用模型
-                    </option>
-                  ) : (
-                    chatModels.map((item) => (
-                      <option key={item.id} value={item.id} className="bg-card/95">
-                        {item.name} {item.supportsVision ? '(支持图片)' : ''}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <ChevronDown className="w-3 h-3 text-foreground/30 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
+            <NodeSelect
+              label="聊天模型"
+              value={node.data.chatModelId || chatModels[0]?.id || ''}
+              placeholder={chatModels.length ? '选择模型' : '无可用模型'}
+              options={chatModels.length ? chatModels.map(item => ({
+                value: item.id, label: item.name + (item.supportsVision ? ' (支持图片)' : ''),
+              })) : [{ value: '', label: '无可用模型' }]}
+              onValueChange={chatModelId => onUpdateNodeData(node.id, { chatModelId })}
+            />
 
             {incomingSources.length > 0 && (
               <div className="space-y-1">
@@ -316,105 +305,62 @@ export function WorkspaceNodeCard({
 
         {(node.type === 'image' || node.type === 'video') && model && (
           <>
-            <div className="space-y-1">
-              <label className="text-[10px] uppercase tracking-wider text-foreground/40">模型</label>
-              <div className="relative">
-                <select
-                  value={node.data.modelId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    if (node.type === 'image') {
-                      const nextModel = imageModels.find((item) => item.id === nextId) || imageModels[0];
-                      onUpdateNodeData(node.id, {
-                        modelId: nextId,
-                        aspectRatio: nextModel?.defaultAspectRatio || '1:1',
-                        imageSize: nextModel?.defaultImageSize,
-                      });
-                      if (nextModel && !nextModel.features.imageToImage && incoming.length > 0) {
-                        onRemoveIncomingEdges(node.id);
-                      }
-                    } else {
-                      const nextModel = videoModels.find((item) => item.id === nextId) || videoModels[0];
-                      onUpdateNodeData(node.id, {
-                        modelId: nextId,
-                        aspectRatio: nextModel?.defaultAspectRatio || 'landscape',
-                        duration: nextModel?.defaultDuration || '8s',
-                      });
-                    }
-                  }}
-                  className="w-full px-2 py-2 bg-card/60 border border-border/70 rounded-lg text-foreground focus:outline-none focus:border-border"
-                >
-                  {(node.type === 'image' ? imageModels : videoModels).map((item) => (
-                    <option key={item.id} value={item.id} className="bg-card/95">
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3 h-3 text-foreground/30 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
+            <NodeSelect
+              label="模型"
+              value={node.data.modelId || model.id}
+              placeholder="选择模型"
+              options={(node.type === 'image' ? imageModels : videoModels).map(item => ({
+                value: item.id, label: item.name,
+              }))}
+              onValueChange={nextId => {
+                if (node.type === 'image') {
+                  const nextModel = imageModels.find(item => item.id === nextId) || imageModels[0];
+                  onUpdateNodeData(node.id, {
+                    modelId: nextId,
+                    aspectRatio: nextModel?.defaultAspectRatio || '1:1',
+                    imageSize: nextModel?.defaultImageSize,
+                  });
+                  if (nextModel && !nextModel.features.imageToImage && incoming.length > 0) {
+                    onRemoveIncomingEdges(node.id);
+                  }
+                } else {
+                  const nextModel = videoModels.find(item => item.id === nextId) || videoModels[0];
+                  onUpdateNodeData(node.id, {
+                    modelId: nextId,
+                    aspectRatio: nextModel?.defaultAspectRatio || 'landscape',
+                    duration: nextModel?.defaultDuration || '8s',
+                  });
+                }
+              }}
+            />
 
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-foreground/40">比例</label>
-                <select
-                  value={
-                    node.data.aspectRatio ||
-                    (model as SafeImageModel | SafeVideoModel)?.defaultAspectRatio ||
-                    '1:1'
-                  }
-                  onChange={(e) => onUpdateNodeData(node.id, { aspectRatio: e.target.value })}
-                  className="w-full px-2 py-2 bg-card/60 border border-border/70 rounded-lg text-foreground focus:outline-none focus:border-border"
-                >
-                  {node.type === 'image'
-                    ? (model as SafeImageModel)?.aspectRatios?.map((ratio: string) => (
-                        <option key={ratio} value={ratio} className="bg-card/95">
-                          {ratio}
-                        </option>
-                      ))
-                    : (model as SafeVideoModel)?.aspectRatios?.map((ratio: { value: string; label: string }) => (
-                        <option key={ratio.value} value={ratio.value} className="bg-card/95">
-                          {ratio.label}
-                        </option>
-                      ))}
-                </select>
-              </div>
-
+              <NodeSelect
+                label="比例"
+                value={node.data.aspectRatio || model.defaultAspectRatio || '1:1'}
+                options={(model.aspectRatios || []).map(ratio =>
+                  typeof ratio === 'string' ? { value: ratio, label: ratio } : ratio
+                )}
+                placeholder="选择比例"
+                onValueChange={aspectRatio => onUpdateNodeData(node.id, { aspectRatio })}
+              />
               {node.type === 'image' ? (
-                <div className="space-y-1">
-                  <label className="text-[10px] uppercase tracking-wider text-foreground/40">分辨率</label>
-                  <select
-                    value={node.data.imageSize || (model as SafeImageModel)?.defaultImageSize || '1K'}
-                    onChange={(e) => onUpdateNodeData(node.id, { imageSize: e.target.value })}
-                    disabled={!(model as SafeImageModel)?.features?.imageSize}
-                    className="w-full px-2 py-2 bg-card/60 border border-border/70 rounded-lg text-foreground focus:outline-none focus:border-border disabled:opacity-40"
-                  >
-                    {(model as SafeImageModel)?.imageSizes?.map((size: string) => (
-                      <option key={size} value={size} className="bg-card/95">
-                        {size}
-                      </option>
-                    )) || (
-                      <option value="1K" className="bg-card/95">
-                        1K
-                      </option>
-                    )}
-                  </select>
-                </div>
+                <NodeSelect
+                  label="分辨率"
+                  value={node.data.imageSize || (model as SafeImageModel).defaultImageSize || '1K'}
+                  options={((model as SafeImageModel).imageSizes || ['1K']).map(size => ({ value: size, label: size }))}
+                  placeholder="1K"
+                  disabled={!(model as SafeImageModel).features?.imageSize}
+                  onValueChange={imageSize => onUpdateNodeData(node.id, { imageSize })}
+                />
               ) : (
-                <div className="space-y-1">
-                  <label className="text-[10px] uppercase tracking-wider text-foreground/40">时长</label>
-                  <select
-                    value={node.data.duration || (model as SafeVideoModel)?.defaultDuration || '8s'}
-                    onChange={(e) => onUpdateNodeData(node.id, { duration: e.target.value })}
-                    className="w-full px-2 py-2 bg-card/60 border border-border/70 rounded-lg text-foreground focus:outline-none focus:border-border"
-                  >
-                    {(model as SafeVideoModel)?.durations?.map((duration: { value: string; label: string }) => (
-                      <option key={duration.value} value={duration.value} className="bg-card/95">
-                        {duration.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <NodeSelect
+                  label="时长"
+                  value={node.data.duration || (model as SafeVideoModel).defaultDuration || '8s'}
+                  options={(model as SafeVideoModel).durations || []}
+                  placeholder="选择时长"
+                  onValueChange={duration => onUpdateNodeData(node.id, { duration })}
+                />
               )}
             </div>
 
