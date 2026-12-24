@@ -55,7 +55,7 @@ export async function generateNativeVideo(
   if (!config) throw new Error('Unknown video model');
   const { baseUrl, ratio, seconds, duration, resolution, inheritRatio } = resolveVideoOptions(config, request);
   const { model: { apiModel: model }, channel, effectiveApiKey: apiKey } = config;
-  const api = nativeApi({ ...channel, baseUrl, apiKey }, 'video');
+  const api = nativeApi({ ...channel, baseUrl, apiKey }, 'video', request.prompt);
   const { prompt, files = [], referenceVideos = [] } = request;
   const image = files[0];
   const result = (url: string) => ({ type: 'sora-video' as const, cost: duration.cost, url });

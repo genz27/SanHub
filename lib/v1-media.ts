@@ -45,7 +45,7 @@ export function videoStatus(generation: Generation) {
     status: status === 'pending' ? 'queued' : status === 'processing' ? 'in_progress' : status,
     progress: status === 'completed' ? 100 : params.progress || 0,
     completed_at: status === 'completed' ? Math.floor(updatedAt / 1000) : undefined,
-    error: status === 'failed' ? { code: 'generation_failed', message: 'Video generation failed' } : undefined,
+    error: status === 'failed' ? { code: 'generation_failed', message: generation.errorMessage || 'Video generation failed' } : undefined,
   };
 }
 

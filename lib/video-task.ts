@@ -2,6 +2,7 @@ import type { Generation, SoraGenerateRequest } from '@/types';
 import type { getVideoModelWithChannel } from './db/video-catalog-runtime';
 import { failOrCancelGeneration, updateGeneration, updateGenerationProgress } from './db/generation-mutations';
 import { persistGenerationReferenceImages } from './generation-reference-media';
+import { generationFailure } from './provider-error';
 import { generateNativeVideo } from './sora';
 
 export async function runVideo(
@@ -28,7 +29,7 @@ export async function runVideo(
       : await saveMediaAsync(id, result.url, { publicBaseUrl });
     await updateGeneration(id, { status: 'completed', resultUrl, params: { ...metadata, progress: 100 } }, userId);
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Video generation failed';
+    const errorMessage = generationFailure(id, 'video', error);
     if (generation.balancePrecharged) {
       await failOrCancelGeneration(id, userId, cost, 'failed', errorMessage);
     } else {

@@ -207,7 +207,8 @@ test('Muse identifies the owner privately, polls at the documented interval and 
   const replies = [{ status: 'queued', id: 'job' }, { status: 'in_progress' }, { status: 'completed' }, 'mp4'];
   t.mock.method(global, 'fetch', async (url, init) => {
     calls.push({ url, body: init.body && JSON.parse(init.body) });
-    return Response.json(replies.shift());
+    const reply = replies.shift();
+    return reply === 'mp4' ? new Response(reply, { headers: { 'Content-Type': 'video/mp4' } }) : Response.json(reply);
   });
   await generateNativeVideo({ prompt: 'x', safety_identifier: 'client' }, undefined, config(), 'owner');
   assert.deepEqual(delays, [10000, 10000]);

@@ -48,7 +48,7 @@ test('PostgreSQL stores bytes, preserves metadata and searches history without r
     await client.query('CREATE TEMP TABLE image_models(id text PRIMARY KEY, name text)');
     await client.query('CREATE TEMP TABLE generations(' +
       'id text PRIMARY KEY, user_id text, type text, prompt text, status text, params text,' +
-      'result_url text, error_message text, cost integer, created_at bigint, updated_at bigint)');
+      'result_url text, error_message text, cost integer, created_at bigint, updated_at bigint, balance_refunded smallint DEFAULT 0)');
     await client.query("INSERT INTO users VALUES ('u', 'Example', 'a@example.test'), ('v', 'Other', 'b@example.test')");
     await client.query("INSERT INTO image_models VALUES ('model', 'Catalog name')");
 
@@ -80,7 +80,7 @@ test('PostgreSQL stores bytes, preserves metadata and searches history without r
       modelId: 'model', model: 'Graphite', modelName: 'Sample Model', progress: 7, aspectRatio: '16:9',
       videoId: 'job', videoChannelId: 'provider', permalink: 'https://private.invalid/secret', referenceImages: ['db:0'],
     });
-    const insert = 'INSERT INTO generations VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 8, 1, 1)';
+    const insert = 'INSERT INTO generations VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 8, 1, 1, 0)';
     await db.execute(insert, ['a', 'u', 'sora-video', 'Alpha % \u6d4b\u8bd5', 'processing', state, '']);
     await db.execute(insert, ['b', 'u', 'gemini-image', 'Beta', 'completed', '{"modelId":"model"}', 'file:b.png']);
     await db.execute(insert, ['c', 'v', 'sora-video', 'Other %', 'completed', state, 'https://private.invalid/other']);
@@ -112,4 +112,11 @@ test('PostgreSQL stores bytes, preserves metadata and searches history without r
     assert.equal(admin.total, 1);
     assert.equal(admin.generations[0].params.modelName, 'Catalog name');
     assert.equal(admin.generations[0].resultUrl, '/api/media/b');
+    assert.equal(admin.generations[0].balanceRefunded, false);
+    await client.query("INSERT INTO generations (id,user_id,type,status,error_message,balance_refunded) " +
+      "VALUES ('e','u','sora-video','failed','upstream timeout',1)");
+    const failed = await getAllGenerations({ status: 'failed' });
+    assert.equal(failed.generations[0].balanceRefunded, true);
+    assert.equal(failed.generations[0].errorMessage, 'upstream timeout');
+    assert.equal((await getGenerationStatus('e')).errorMessage, 'upstream timeout');
   });

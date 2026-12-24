@@ -1,3 +1,4 @@
+import { generationFailure } from './provider-error';
 import { createHash } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { getImageModelWithChannel } from './db/image-catalog-runtime';
@@ -139,10 +140,14 @@ export async function submitImage(request: NextRequest, edit: boolean) {
         }
         url = format === 'b64_json' && !result.url.startsWith('data:') ? resultUrl : result.url;
       } catch (error) {
-        await updateGeneration(id, { status: 'failed', errorMessage: 'Image generation failed' }, SERVICE_OWNER);
-        throw error;
+        const errorMessage = generationFailure(id, 'image', error);
+        await updateGeneration(id, { status: 'failed', errorMessage }, SERVICE_OWNER);
+        return buildErrorResponse(errorMessage, 502, 'server_error');
       }
     } else {
+      if (generation.status === 'failed' && generation.errorMessage) {
+        return buildErrorResponse(generation.errorMessage, 502, 'server_error');
+      }
       if (generation.status !== 'completed') return buildErrorResponse('Image task ' + generation.status, 409);
       url = (await getGenerationMedia(id))?.resultUrl;
     }
