@@ -17,7 +17,7 @@ export async function createUser(
   const db = getAdapter();
 
   const [existing] = await db.execute(
-    'SELECT id FROM users WHERE email = ?',
+    'SELECT id FROM users WHERE LOWER(email) = LOWER(?)',
     [email]
   );
   if ((existing as unknown[]).length > 0) {

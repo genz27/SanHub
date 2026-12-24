@@ -15,6 +15,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
+import { MediaPreview } from '@/components/ui/media-preview';
 import type { Generation } from '@/types';
 import { toast } from '@/components/ui/toaster';
 import { displayPromptTitle } from '@/lib/region-edit-document';
@@ -52,10 +53,9 @@ interface ResultGalleryProps {
   clearingFailedTasks?: boolean;
 }
 
-const MEDIA_ROOT_MARGIN = '320px 0px';
+const MEDIA_ROOT_MARGIN = '160px 0px';
 const CARD_CONTAIN_STYLE: CSSProperties = {
   contentVisibility: 'auto',
-  containIntrinsicSize: '240px 135px',
   contain: 'layout paint style',
 };
 
@@ -106,9 +106,13 @@ const GenerationResultCard = memo(function GenerationResultCard({
   hasRegionDraft,
 }: GenerationResultCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const hover = useRef<ReturnType<typeof setTimeout>>();
+  const [ratio, setRatio] = useState(() => {
+    const [w, h] = (generation.params.aspectRatio || '').split(/[:x]/).map(Number);
+    return w > 0 && h > 0 ? w / h : isVideoGeneration(generation) ? 16 / 9 : 1;
+  });
+  useEffect(() => () => clearTimeout(hover.current), []);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(!deferMedia);
   const shouldLoadMedia = hasRequestedMedia;
   const isVideo = isVideoGeneration(generation);
@@ -150,78 +154,38 @@ const GenerationResultCard = memo(function GenerationResultCard({
 
   const handleMouseEnter = useCallback(() => {
     setHasRequestedMedia(true);
-    window.setTimeout(() => {
-      videoRef.current?.play().catch(() => {});
-    }, 0);
+    clearTimeout(hover.current);
+    hover.current = setTimeout(() => setPlaying(true), 180);
   }, []);
-
   const handleMouseLeave = useCallback(() => {
-    if (!videoRef.current) return;
-    videoRef.current.pause();
-    videoRef.current.currentTime = 0;
+    clearTimeout(hover.current);
+    setPlaying(false);
   }, []);
 
   return (
     <div
       ref={cardRef}
-      className="group relative aspect-video bg-card/60 rounded-xl overflow-hidden cursor-pointer border border-border/70 hover:border-sky-500/50 hover:scale-[1.02] hover:shadow-[0_8px_24px_rgba(0,0,0,0.4),0_0_15px_rgba(14,165,233,0.15)] transition-all duration-300"
-      style={deferMedia ? CARD_CONTAIN_STYLE : undefined}
+      className="result-tile group relative cursor-pointer overflow-hidden rounded-lg border border-white/10 bg-white/[.025] transition-colors hover:border-white/50"
+      style={{ ...CARD_CONTAIN_STYLE, aspectRatio: ratio }}
       onClick={handleClick}
       onMouseEnter={isVideo ? handleMouseEnter : undefined}
       onMouseLeave={isVideo ? handleMouseLeave : undefined}
     >
-      {isVideo ? (
-        <>
-          {shouldLoadMedia ? (
-            <video
-              ref={videoRef}
-              src={generation.resultUrl}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-              muted
-              loop
-              playsInline
-              preload="none"
-            />
-          ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-card/70 to-background/80" />
-          )}
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-card/75 border border-border/80 backdrop-blur-md rounded-lg flex items-center gap-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.2)]">
-            <span className="text-[10px] font-bold text-sky-400">#{index + 1}</span>
-          </div>
-          <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-sky-900/20 to-transparent group-hover:opacity-0">
-            <Play className="h-10 w-10 rounded-full border border-white/15 bg-white/10 p-3 text-white" />
-          </div>
-        </>
-      ) : (
-        <>
-          {imageFailed ? <div className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">预览不可用</div>
-            : !imageLoaded && <div className="absolute inset-0 bg-card/60 animate-pulse" />}
-          {shouldLoadMedia && (
-            <img
-              src={generation.resultUrl}
-              alt={displayPromptTitle(generation.prompt)}
-              className={`w-full h-full object-cover transition-all duration-500 group-hover:scale-105 ${
-                imageLoaded ? 'opacity-100' : 'opacity-0'
-              }`}
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-              onLoad={() => setImageLoaded(true)}
-              onError={() => setImageFailed(true)}
-            />
-          )}
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-card/75 border border-border/80 backdrop-blur-md rounded-lg shadow-[0_2px_8px_rgba(0,0,0,0.2)]">
-            <span className="text-[10px] font-bold text-sky-400">#{index + 1}</span>
-          </div>
-        </>
-      )}
-      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 pointer-events-none transition-all duration-300 bg-gradient-to-t from-background/40 via-transparent to-transparent">
+      {shouldLoadMedia && <MediaPreview item={generation} title={displayPromptTitle(generation.prompt)}
+        play={playing} onRatio={setRatio} />}
+      <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-1 text-[10px] tabular-nums text-white/90 group-hover:opacity-0">
+        #{index + 1}
+      </span>
+      {isVideo && !playing && <div className="pointer-events-none absolute inset-0 grid place-items-center">
+        <Play className="h-8 w-8 rounded-full border border-white/20 bg-black/40 p-2.5 text-white" />
+      </div>}
+      {!isVideo && <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 pointer-events-none transition-all duration-300 bg-gradient-to-t from-background/40 via-transparent to-transparent">
         <div className="w-12 h-12 bg-background/85 border border-border/80 rounded-full flex items-center justify-center shadow-lg transform translate-y-2 group-hover:translate-y-0 transition-transform duration-300 backdrop-blur-sm">
           <Maximize2 className="w-5 h-5 text-foreground/90" />
         </div>
-      </div>
+      </div>}
       <div
-        className="absolute top-2.5 right-2.5 z-10 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-all duration-300 transform -translate-y-1 group-hover:translate-y-0"
+        className="absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-all duration-300 transform -translate-y-1 group-hover:translate-y-0"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-1.5">
@@ -231,7 +195,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
               e.stopPropagation();
               openAssetInNewTab(generation.resultUrl);
             }}
-            className="w-8 h-8 bg-card/85 border border-border/80 rounded-lg flex items-center justify-center text-foreground/80 hover:text-sky-400 hover:bg-sky-500/10 hover:border-sky-500/30 backdrop-blur-sm transition-all duration-200 shadow-md"
+            className="w-7 h-7 bg-card/85 border border-border/80 rounded-lg flex items-center justify-center text-foreground/80 hover:text-sky-400 hover:bg-sky-500/10 hover:border-sky-500/30 backdrop-blur-sm transition-all duration-200 shadow-md"
             title={openTitle}
             aria-label={openTitle}
           >
@@ -244,7 +208,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
                 e.stopPropagation();
                 onEditGeneration(generation);
               }}
-              className="w-8 h-8 bg-card/85 border border-border/80 rounded-lg flex items-center justify-center text-foreground/80 hover:text-sky-400 hover:bg-sky-500/10 hover:border-sky-500/30 backdrop-blur-sm transition-all duration-200 shadow-md"
+              className="w-7 h-7 bg-card/85 border border-border/80 rounded-lg flex items-center justify-center text-foreground/80 hover:text-sky-400 hover:bg-sky-500/10 hover:border-sky-500/30 backdrop-blur-sm transition-all duration-200 shadow-md"
               title={hasRegionDraft ? '继续编辑' : '区域编辑'}
               aria-label={hasRegionDraft ? '继续编辑' : '区域编辑'}
             >
@@ -259,7 +223,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
                 onRemoveGeneration(generation);
               }}
               disabled={busyGenerationId === generation.id}
-              className="w-8 h-8 bg-card/85 border border-border/80 rounded-lg flex items-center justify-center text-foreground/80 hover:text-red-400 hover:bg-red-500/15 hover:border-red-500/35 backdrop-blur-sm transition-all duration-200 shadow-md disabled:cursor-not-allowed disabled:opacity-70"
+              className="w-7 h-7 bg-card/85 border border-border/80 rounded-lg flex items-center justify-center text-foreground/80 hover:text-red-400 hover:bg-red-500/15 hover:border-red-500/35 backdrop-blur-sm transition-all duration-200 shadow-md disabled:cursor-not-allowed disabled:opacity-70"
               title="删除作品"
             >
               {busyGenerationId === generation.id ? (
@@ -324,7 +288,7 @@ export function ResultGallery({
   
   const totalCount = generations.length + activeTasks.length;
   const failedCount = failedTasks.length;
-  const deferCompletedMedia = generations.length > 12;
+  const deferCompletedMedia = generations.length > 4;
 
   useEffect(() => {
     if (!selectedFailedTask) return;
@@ -356,15 +320,15 @@ export function ResultGallery({
     <>
       <div className="surface bg-card overflow-hidden flex flex-col h-full">
         {/* Header */}
-        <div className="px-4 py-2.5 sm:p-6 border-b border-border/70 shrink-0">
+        <div className="px-3 py-2 sm:px-4 sm:py-2.5 border-b border-border/70 shrink-0">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-card/60 border border-border/70 rounded-xl flex items-center justify-center">
+              <div className="w-8 h-8 bg-card/60 border border-border/70 rounded-xl flex items-center justify-center">
                 <Sparkles className="w-5 h-5 text-foreground" />
               </div>
-              <div>
-                <h2 className="text-lg font-medium text-foreground">生成结果</h2>
-                <p className="text-sm text-foreground/40">
+              <div className="flex flex-wrap items-baseline gap-x-3">
+                <h2 className="text-sm font-medium text-foreground">生成结果</h2>
+                <p className="text-xs text-foreground/50">
                   {activeTasks.length > 0 ? `${activeTasks.length} 个任务进行中 · ` : ''}
                   {generations.length} 个作品
                   {failedCount > 0 ? ` · ${failedCount} 个错误` : ''}
@@ -389,7 +353,7 @@ export function ResultGallery({
           </div>
         </div>
 
-        <div className="p-2.5 sm:p-6 flex-1 overflow-y-auto overscroll-contain min-h-0 [contain:layout_paint] [scrollbar-gutter:stable]">
+        <div className="p-2.5 sm:p-3 flex-1 overflow-y-auto overscroll-contain min-h-0 [contain:layout_paint] [scrollbar-gutter:stable]">
           {totalCount === 0 && failedTasks.length === 0 ? (
             <div className="h-full min-h-20 max-h-64 flex flex-col items-center justify-center border border-dashed border-border/70 rounded-xl">
               <div className="w-12 h-12 bg-card/60 rounded-2xl hidden sm:flex items-center justify-center mb-2">
@@ -399,12 +363,12 @@ export function ResultGallery({
               <p className="text-foreground/50 text-center text-xs sm:text-sm mt-1">提交任务后，可在这里查看进度和下载作品</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+            <div className="result-strip flex flex-wrap content-start items-start gap-2.5">
               {/* 正在进行的任务 */}
               {activeTasks.map((task) => (
                 <div
                   key={task.id}
-                  className="group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-sky-500/30"
+                  className="result-tile group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-sky-500/30"
                 >
                   {/* 加载动画背景 */}
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-sky-500/10 to-emerald-500/10">
@@ -459,7 +423,7 @@ export function ResultGallery({
               {failedTasks.map((task) => (
                 <div
                   key={task.id}
-                  className={`group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-red-500/30 ${
+                  className={`result-tile group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-red-500/30 ${
                     task.errorMessage ? 'cursor-pointer' : ''
                   }`}
                   onClick={() => task.errorMessage && setSelectedFailedTask(task)}

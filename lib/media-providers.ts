@@ -1,4 +1,5 @@
-import { videoReferenceLimits } from './video-references';
+import { videoOutputOptions, videoReferenceLimits } from './video-references';
+import { checkImageProvider, withImageCapabilities } from './image-capabilities';
 import type { ChannelType, VideoChannelType } from '@/types';
 
 export type MediaKind = 'image' | 'video';
@@ -22,7 +23,11 @@ export const providers: Record<string, Provider> = {
   },
   'openai-compatible': {
     label: 'OpenAI Images', baseUrl: 'https://api.openai.com/v1',
-    image: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare'],
+    image: [
+      'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare',
+      'gpt-image-2.5-sunburst-2026-09-08', 'gpt-image-2.5-flare-2026-09-08',
+      'gpt-image-2', 'gpt-image-2-2026-04-21',
+    ],
   },
   gemini: {
     label: 'Google Gemini API', baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
@@ -39,7 +44,7 @@ export const providers: Record<string, Provider> = {
     video: ['grok-imagine-video-1.5', 'grok-imagine-video-1.5-lite', 'grok-imagine-video'],
   },
   modelscope: { label: 'ModelScope', baseUrl: 'https://api-inference.modelscope.cn/v1', image: [] },
-  gitee: { label: 'Gitee AI', baseUrl: 'https://ai.gitee.com/v1', image: [] },
+  gitee: { label: 'Moark (Gitee AI)', baseUrl: 'https://api.moark.com/v1', image: ['Kolors'] },
   'openai-video': { label: 'OpenAI Videos (custom API)', baseUrl: '', video: [] },
 };
 
@@ -83,11 +88,29 @@ export function modelBase(type: string, kind: MediaKind, baseUrl: string, model:
     throw new Error('Unsupported media model');
   }
   const base = apiBase(type, baseUrl);
+  if (kind === 'image') checkImageProvider(type, model, base);
   if (type === 'vertex' && model === 'gemini-nano-banana-3' && !base.endsWith('/locations/global')) {
     throw new Error('Nano Banana 3 requires locations/global');
   }
   if (type === 'gemini' && model.startsWith('veo-')) {
     throw new Error('Configure a Google Cloud Veo channel');
+  }
+  if (kind === 'video') {
+    if ((model.startsWith('muse-video-') && type !== 'meta') ||
+        (model.startsWith('grok-imagine-video') && type !== 'xai') ||
+        (model.startsWith('gemini-omni-') && type !== 'gemini' && type !== 'vertex') ||
+        (model.startsWith('veo-') && type !== 'vertex') ||
+        (model.startsWith('sora-') && type !== 'openai-video')) {
+      throw new Error('Video model does not match the channel protocol');
+    }
+    if (type === 'vertex' && /(?:^|-)aiplatform\.googleapis\.com$/.test(new URL(base).hostname)) {
+      if (model.startsWith('veo-3.1-') && !base.endsWith('/locations/us-central1')) {
+        throw new Error('Veo 3.1 requires locations/us-central1');
+      }
+      if (model.startsWith('gemini-omni-1.2-flash') && !base.endsWith('/locations/global')) {
+        throw new Error('Gemini Omni 1.2 Flash requires locations/global');
+      }
+    }
   }
   return base;
 }
@@ -100,7 +123,7 @@ export function imageDefaults(type: string, apiModel: string) {
   const imageSizes = google && !apiModel.includes('2.5-flash')
     ? ['1K', '2K', '4K', ...(apiModel === 'gemini-nano-banana-3' ? ['8K'] : [])] : [];
   const wide = google || type === 'xai';
-  return {
+  return withImageCapabilities(type, apiModel, {
     features: {
       textToImage: true, imageToImage: edits, multipleImages: google || type === 'meta' || (edits && type === 'openai-compatible' && apiModel.startsWith('gpt-image-')),
       imageSize: imageSizes.length > 0, matting: false, upscale: false,
@@ -110,18 +133,15 @@ export function imageDefaults(type: string, apiModel: string) {
     imageSizes, defaultAspectRatio: '1:1', defaultImageSize: imageSizes[0],
     requiresReferenceImage: type === 'modelscope' && /edit/i.test(apiModel),
     allowEmptyPrompt: false, costPerGeneration: 10,
-  };
+  });
 }
 
 export function videoDefaults(type: string, apiModel: string) {
-  const seconds = type === 'meta' ? [4, 8, 10, 15, 20, 30]
-    : type === 'openai-video' ? [4, 8, 12]
-    : apiModel.startsWith('veo-') ? [4, 6, 8] : [4, 6, 8, 10, 12, 15];
-  const ratios = type === 'meta' ? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] : ['16:9', '9:16'];
+  const { seconds, ratios, defaultDuration } = videoOutputOptions(type, apiModel);
   return {
     features: { textToVideo: true, imageToVideo: true, videoToVideo: videoReferenceLimits(type, apiModel).videos > 0, supportStyles: false },
     aspectRatios: ratios.map(value => ({ value, label: value })),
     durations: seconds.map(n => ({ value: n + 's', label: n + 's', cost: 100 })),
-    defaultAspectRatio: ratios[0], defaultDuration: '8s',
+    defaultAspectRatio: ratios[0], defaultDuration,
   };
 }

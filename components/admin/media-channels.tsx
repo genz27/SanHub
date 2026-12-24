@@ -114,6 +114,9 @@ function ModelEditor({ channel, kind, model, save, busy }: {
   const path = '/api/admin/' + kind + '-models';
   const defaults = kind === 'image' ? imageDefaults(channel.type, id) : videoDefaults(channel.type, id);
   const spec = model || defaults;
+  const missingTiers = 'durations' in spec && 'durations' in defaults
+    ? defaults.durations.filter(d => !spec.durations.some(current => parseInt(current.value, 10) === parseInt(d.value, 10)))
+    : [];
   return <form className="space-y-4 text-sm" onSubmit={event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -122,7 +125,9 @@ function ModelEditor({ channel, kind, model, save, busy }: {
       if (fields.baseUrl && fields.baseUrl !== model?.baseUrl && !fields.apiKey &&
           !confirm('确认允许此模型地址接收当前密钥？')) return;
       const pricing = 'durations' in spec
-        ? { durations: spec.durations.map(d => ({ ...d, cost: Number(form.get(d.value)) })) }
+        ? { durations: [...spec.durations, ...missingTiers.filter(d => !!form.get(d.value))]
+          .map(d => ({ ...d, cost: Number(form.get(d.value)) }))
+          .sort((a, b) => parseInt(a.value, 10) - parseInt(b.value, 10)) }
         : { costPerGeneration: Number(form.get('cost')) };
       save(path, model ? 'PUT' : 'POST', {
         ...(model ? {} : defaults), ...fields, ...pricing, id: model?.id, channelId: channel.id,
@@ -141,8 +146,16 @@ function ModelEditor({ channel, kind, model, save, busy }: {
       <p className="text-xs text-muted-foreground">支持参考视频，格式和时长限制会在创作页显示。</p>
     )}
     <Credentials record={model} provider={channel.type} override />
+    {!!missingTiers.length && <details className="space-y-2 rounded-lg border p-3">
+      <summary className="cursor-pointer">添加时长档位</summary>
+      <p className="text-xs text-muted-foreground">填写积分后启用对应时长，留空保留现有配置。0 表示免费。</p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{missingTiers.map(d =>
+        <label key={d.value}>{d.label} 积分
+          <input type="number" min="0" name={d.value} className={input} placeholder="未启用" />
+        </label>)}</div>
+    </details>}
     {'durations' in spec ? <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{spec.durations.map(d =>
-      <label key={d.value}>{d.label} 积分
+      <label key={id + d.value}>{d.label} 积分
         <input type="number" min="0" required name={d.value} className={input} defaultValue={d.cost} />
       </label>)}</div> : <label className="block">每张积分
       <input type="number" required min="0" className={input} name="cost" defaultValue={spec.costPerGeneration} />

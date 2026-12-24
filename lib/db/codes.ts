@@ -2,6 +2,7 @@ import type { InviteBatchResult, InviteCode, RedemptionBatchSummary, RedemptionC
 import { cache, CacheKeys, CacheTTL, withCache } from '../cache';
 import { generateId } from '../utils';
 import { getAdapter } from './connection';
+import { isPostgres } from '../db-adapter';
 import {
   generateInviteCode,
   initializeCodesTables,
@@ -215,7 +216,7 @@ export async function createRedemptionCodes(
         codes.push(code);
         break;
       } catch (err: any) {
-        if (err?.code === 'ER_DUP_ENTRY' || err?.code === 'SQLITE_CONSTRAINT') {
+        if (err?.code === '23505' || err?.code === 'ER_DUP_ENTRY' || err?.code === 'SQLITE_CONSTRAINT') {
           if (attempt === 4) throw new Error('Failed to generate unique redemption code');
           continue;
         }
@@ -342,6 +343,7 @@ export async function deleteRedemptionCodesByBatch(batchId: string): Promise<num
 // ========================================
 
 function dayBucketExpr(): string {
+  if (isPostgres()) return "to_char(to_timestamp(created_at / 1000.0) AT TIME ZONE 'UTC', 'YYYY-MM-DD')";
   return process.env.DB_TYPE === 'mysql'
     ? "FROM_UNIXTIME(created_at / 1000, '%Y-%m-%d')"
     : "strftime('%Y-%m-%d', created_at / 1000, 'unixepoch')";

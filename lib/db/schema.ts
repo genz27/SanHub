@@ -1,8 +1,9 @@
 /* eslint-disable no-console */
 import { getAdapter } from './connection';
-import type { DatabaseAdapter } from '../db-adapter';
+import { isPostgres, type DatabaseAdapter } from '../db-adapter';
 import { generateId } from '../utils';
 import { createGenerationReferenceAssetsTable } from './generation-reference-assets';
+import { createPostgresSchema } from './postgres-schema';
 
 // ========================================
 // 数据库初始化
@@ -281,18 +282,40 @@ async function hasLegacyMigrationsApplied(db: DatabaseAdapter): Promise<boolean>
 
 async function ensureSystemConfigRow(db: DatabaseAdapter): Promise<void> {
   const [configRows] = await db.execute('SELECT id FROM system_config WHERE id = 1');
-  if ((configRows as unknown[]).length === 0) {
-    await db.execute(
-      `INSERT INTO system_config (id, sora_api_key, sora_base_url, gemini_api_key, gemini_base_url)
-       VALUES (1, ?, ?, ?, ?)`,
-      [
-        process.env.SORA_API_KEY || '',
-        process.env.SORA_BASE_URL || 'http://localhost:8000',
-        process.env.GEMINI_API_KEY || '',
-        process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com',
-      ]
-    );
+  if ((configRows as unknown[]).length) return;
+  const insert = `INSERT INTO system_config (id, sora_api_key, sora_base_url, gemini_api_key, gemini_base_url)
+                  VALUES (1, ?, ?, ?, ?)`;
+  const values = [
+    process.env.SORA_API_KEY || '',
+    process.env.SORA_BASE_URL || 'http://localhost:8000',
+    process.env.GEMINI_API_KEY || '',
+    process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com',
+  ];
+  if (!isPostgres()) {
+    await db.execute(insert, values);
+    return;
   }
+
+  // Only the worker that creates the initial config may seed a first admin.
+  // A restored installation must not gain an account on a later restart.
+  const createConfig = insert + ' ON CONFLICT (id) DO NOTHING';
+  const email = process.env.ADMIN_EMAIL?.trim();
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email || !password) {
+    await db.execute(createConfig, values);
+    return;
+  }
+  const bcrypt = (await import('bcryptjs')).default;
+  const hash = await bcrypt.hash(password, 10);
+  const now = Date.now();
+  await db.execute(
+    `WITH first_config AS (${createConfig} RETURNING id)
+     INSERT INTO users (id, email, password, name, role, balance, created_at, updated_at)
+     SELECT ?, ?, ?, 'Admin', 'admin', 999999, ?, ?
+     FROM first_config WHERE NOT EXISTS (SELECT 1 FROM users)
+     ON CONFLICT DO NOTHING`,
+    [...values, generateId(), email, hash, now, now]
+  );
 }
 
 const GENERATION_TYPE_ENUM =
@@ -333,6 +356,12 @@ async function doInitializeDatabase(): Promise<void> {
   if (initialized) return;
 
   const db = getAdapter();
+  if (isPostgres()) {
+    await createPostgresSchema(db);
+    await ensureSystemConfigRow(db);
+    initialized = true;
+    return;
+  }
   if (await hasLegacyMigrationsApplied(db)) {
     await ensureSystemConfigRow(db);
     await ensureGenerationTypeEnum(db);
@@ -798,6 +827,7 @@ async function doInitializeDatabase(): Promise<void> {
 // ========================================
 
 export async function initializeAdmin(): Promise<void> {
+  if (isPostgres()) return initializeDatabase();
   const db = getAdapter();
   const adminEmail = process.env.ADMIN_EMAIL || 'admin@sanhub.local';
   const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';

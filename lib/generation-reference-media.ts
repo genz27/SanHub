@@ -81,7 +81,9 @@ export async function persistGenerationReferenceImages(
   const limited = images.slice(0, MAX_STORED_REFERENCE_IMAGES);
   if (limited.length === 0) return [];
 
-  const stored = await Promise.all(limited.map(async (image, index) => {
+  const { resolveDefaultImageBucket } = await import('./picui');
+  const remote = await resolveDefaultImageBucket();
+  const store = async (image: { data?: string }, index: number) => {
     const data = toPersistableImageData(image.data || '');
     if (!data) return null;
 
@@ -94,7 +96,7 @@ export async function persistGenerationReferenceImages(
     }
 
     const parsed = parseImagePayload(data);
-    if (parsed) {
+    if (parsed && !remote) {
       try {
         await putGenerationReferenceAsset(generationId, index, parsed.mimeType, parsed.buffer);
         return databaseReferencePointer(index);
@@ -108,7 +110,7 @@ export async function persistGenerationReferenceImages(
       const saved = await saveMediaAsync(`${generationId}-ref-${index}`, data, {
         publicBaseUrl,
       });
-      if (saved.startsWith('file:') || saved.startsWith('http://') || saved.startsWith('https://')) {
+      if (saved.startsWith('/cache/s3?') || saved.startsWith('file:') || saved.startsWith('http://') || saved.startsWith('https://')) {
         return saved;
       }
     } catch (error) {
@@ -116,7 +118,14 @@ export async function persistGenerationReferenceImages(
     }
 
     return null;
-  }));
+  };
 
-  return stored.filter((url): url is string => Boolean(url));
+  const stored: (string | null)[] = [];
+  for (let start = 0; start < limited.length; start += 3) {
+    const part = limited.slice(start, start + 3);
+    stored.push(...await Promise.all(part.map((image, i) => store(image, start + i))));
+  }
+  // A gap must never assign a later image to the wrong @ImageN reference.
+  const gap = stored.indexOf(null);
+  return (gap < 0 ? stored : stored.slice(0, gap)) as string[];
 }

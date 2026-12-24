@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Coins,
@@ -8,38 +8,15 @@ import {
   Globe,
   LayoutGrid,
   Loader2,
-  Plus,
   Save,
   Shield,
-  Trash2,
-  UserPlus,
   Zap,
 } from 'lucide-react';
-import type { ImageBucketConfig, SystemConfig } from '@/types';
+import type { SystemConfig } from '@/types';
+import { StorageSettings } from '@/components/admin/storage-settings';
 import { toast } from '@/components/ui/toaster';
 import { useSiteConfigRefresh } from '@/components/providers/site-config-provider';
 import { findBlockedWords } from '@/lib/prompt-blocklist-core';
-
-function bucketId() {
-  return `bucket-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function newBucket(): ImageBucketConfig {
-  return {
-    id: bucketId(),
-    name: '',
-    provider: 'picui',
-    baseUrl: '',
-    apiKey: '',
-    secretKey: '',
-    bucketName: '',
-    region: 'auto',
-    publicBaseUrl: '',
-    pathPrefix: '',
-    forcePathStyle: true,
-    enabled: true,
-  };
-}
 
 function Card({
   icon: Icon,
@@ -91,12 +68,18 @@ function Switch({
 const SITE_TABS = [
   { id: 'general', label: '基本信息' },
   { id: 'features', label: '功能' },
-  { id: 'storage', label: '图床' },
+  { id: 'storage', label: '存储桶' },
   { id: 'moderation', label: '内容审核' },
   { id: 'runtime', label: '运行参数' },
 ] as const;
 
 type SiteTab = (typeof SITE_TABS)[number]['id'];
+
+const EDITABLE_FIELDS = [
+  'siteConfig', 'rateLimit', 'promptProcessing', 'registerEnabled', 'defaultBalance',
+  'inviteSettings', 'imageStorage',
+] as const;
+type SiteSettings = Pick<SystemConfig, (typeof EDITABLE_FIELDS)[number]>;
 
 function parseSiteTab(value: string | null): SiteTab {
   return SITE_TABS.some((tab) => tab.id === value) ? (value as SiteTab) : 'general';
@@ -120,7 +103,8 @@ function SiteConfigPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tab = parseSiteTab(searchParams.get('tab'));
-  const [config, setConfig] = useState<SystemConfig | null>(null);
+  const [config, setConfig] = useState<SiteSettings | null>(null);
+  const [saved, setSaved] = useState<SiteSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [blocklistTestInput, setBlocklistTestInput] = useState('');
@@ -136,6 +120,7 @@ function SiteConfigPageInner() {
       if (settingsRes.ok) {
         const data = await settingsRes.json();
         setConfig(data.data);
+        setSaved(data.data);
       }
     } catch {
       setConfig(null);
@@ -145,28 +130,20 @@ function SiteConfigPageInner() {
   }
 
   async function saveConfig() {
-    if (!config || saving) return;
+    if (!config || !saved || saving) return;
+    const changed = EDITABLE_FIELDS.filter((key) => config[key] !== saved[key]);
+    if (!changed.length) return;
     setSaving(true);
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          siteConfig: config.siteConfig,
-          videoProxyEnabled: config.videoProxyEnabled,
-          videoProxyBaseUrl: config.videoProxyBaseUrl,
-          rateLimit: config.rateLimit,
-          promptProcessing: config.promptProcessing,
-          registerEnabled: config.registerEnabled,
-          defaultBalance: config.defaultBalance,
-          featureFlags: config.featureFlags,
-          inviteSettings: config.inviteSettings,
-          imageStorage: config.imageStorage,
-        }),
+        body: JSON.stringify(Object.fromEntries(changed.map((key) => [key, config[key]]))),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || '保存失败');
-      setConfig(data.data || config);
+      if (!res.ok || !data.data) throw new Error(data.error || '保存失败');
+      setConfig(data.data);
+      setSaved(data.data);
       await refreshSiteConfig();
       toast({ title: '配置已保存' });
     } catch (error) {
@@ -180,21 +157,11 @@ function SiteConfigPageInner() {
     }
   }
 
-  function patch(updater: (prev: SystemConfig) => SystemConfig) {
+  function patch(updater: (prev: SiteSettings) => SiteSettings) {
+    if (saving) return;
     setConfig((prev) => (prev ? updater(prev) : prev));
   }
 
-  const enabledBuckets = useMemo(
-    () => config?.imageStorage.buckets.filter((bucket) => bucket.enabled) || [],
-    [config]
-  );
-  const s3FieldMeta = [
-    { key: 'secretKey', label: 'Secret Key', placeholder: 'S3 Secret Key' },
-    { key: 'bucketName', label: 'Bucket Name', placeholder: 'Bucket name' },
-    { key: 'region', label: 'Region', placeholder: 'auto / us-east-1' },
-    { key: 'publicBaseUrl', label: 'Public Base URL', placeholder: 'https://cdn.example.com' },
-    { key: 'pathPrefix', label: 'Path Prefix', placeholder: 'uploads/images' },
-  ] as const;
   const blocklistMatches = config?.promptProcessing.blocklistEnabled
     ? findBlockedWords(blocklistTestInput, config.promptProcessing.blocklistWords)
     : [];
@@ -221,7 +188,7 @@ function SiteConfigPageInner() {
         <button
           type="button"
           onClick={saveConfig}
-          disabled={saving}
+          disabled={saving || !EDITABLE_FIELDS.some((key) => config[key] !== saved?.[key])}
           className="app-primary"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -376,10 +343,10 @@ function SiteConfigPageInner() {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2 rounded-lg border border-border/70 bg-card/60 p-4">
-            <p className="text-sm text-foreground/60">被邀请人奖励</p>
-            <div className="flex items-center gap-2">
-              <Coins className="h-4 w-4 text-amber-400" />
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 p-3">
+            <p className="text-sm text-foreground/75">被邀请人奖励</p>
+            <div className="flex w-40 max-w-full items-center gap-2 rounded-lg border px-2.5 py-2 focus-within:border-white/40">
+              <Coins className="h-4 w-4 shrink-0 text-amber-400" />
               <input
                 type="number"
                 min="0"
@@ -394,15 +361,15 @@ function SiteConfigPageInner() {
                     },
                   }))
                 }
-                className="w-full bg-transparent text-foreground focus:outline-none disabled:opacity-50"
+                className="min-w-0 flex-1 bg-transparent text-sm tabular-nums text-foreground focus:outline-none disabled:opacity-50"
               />
-              <span className="text-sm text-foreground/40">积分</span>
+              <span className="shrink-0 whitespace-nowrap text-sm text-foreground/50">积分</span>
             </div>
           </div>
-          <div className="space-y-2 rounded-lg border border-border/70 bg-card/60 p-4">
-            <p className="text-sm text-foreground/60">邀请人奖励</p>
-            <div className="flex items-center gap-2">
-              <Coins className="h-4 w-4 text-amber-400" />
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 p-3">
+            <p className="text-sm text-foreground/75">邀请人奖励</p>
+            <div className="flex w-40 max-w-full items-center gap-2 rounded-lg border px-2.5 py-2 focus-within:border-white/40">
+              <Coins className="h-4 w-4 shrink-0 text-amber-400" />
               <input
                 type="number"
                 min="0"
@@ -417,9 +384,9 @@ function SiteConfigPageInner() {
                     },
                   }))
                 }
-                className="w-full bg-transparent text-foreground focus:outline-none disabled:opacity-50"
+                className="min-w-0 flex-1 bg-transparent text-sm tabular-nums text-foreground focus:outline-none disabled:opacity-50"
               />
-              <span className="text-sm text-foreground/40">积分</span>
+              <span className="shrink-0 whitespace-nowrap text-sm text-foreground/50">积分</span>
             </div>
           </div>
         </div>
@@ -427,212 +394,13 @@ function SiteConfigPageInner() {
       )}
 
       {tab === 'storage' && (
-      <Card icon={Database} title="图床桶">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <select
-            value={config.imageStorage.defaultBucketId || ''}
-            onChange={(event) =>
-              patch((prev) => ({
-                ...prev,
-                imageStorage: { ...prev.imageStorage, defaultBucketId: event.target.value },
-              }))
-            }
-            className="rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-          >
-            <option value="">未选择默认桶</option>
-            {enabledBuckets.map((bucket) => (
-              <option key={bucket.id} value={bucket.id}>
-                {bucket.name || bucket.id}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() =>
-              patch((prev) => ({
-                ...prev,
-                imageStorage: {
-                  ...prev.imageStorage,
-                  buckets: [...prev.imageStorage.buckets, newBucket()],
-                },
-              }))
-            }
-            className="inline-flex items-center gap-2 rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground"
-          >
-            <Plus className="h-4 w-4" />
-            新增桶
-          </button>
-        </div>
-
-        {config.imageStorage.buckets.map((bucket) => (
-          <div key={bucket.id} className="space-y-3 rounded-xl border border-border/70 bg-card/50 p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="grid flex-1 gap-3 sm:grid-cols-2">
-                <input
-                  value={bucket.name}
-                  onChange={(event) =>
-                    patch((prev) => ({
-                      ...prev,
-                      imageStorage: {
-                        ...prev.imageStorage,
-                        buckets: prev.imageStorage.buckets.map((item) =>
-                          item.id === bucket.id ? { ...item, name: event.target.value } : item
-                        ),
-                      },
-                    }))
-                  }
-                  placeholder="桶名称"
-                  className="rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-                />
-                <select
-                  value={bucket.provider}
-                  onChange={(event) =>
-                    patch((prev) => ({
-                      ...prev,
-                      imageStorage: {
-                        ...prev.imageStorage,
-                        buckets: prev.imageStorage.buckets.map((item) =>
-                          item.id === bucket.id
-                            ? {
-                                ...item,
-                                provider: event.target.value === 's3-compatible' ? 's3-compatible' : 'picui',
-                              }
-                            : item
-                        ),
-                      },
-                    }))
-                  }
-                  className="rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-                >
-                  <option value="picui">PicUI</option>
-                  <option value="s3-compatible">S3 兼容</option>
-                </select>
-              </div>
-              <div className="flex items-center gap-3">
-                <Switch
-                  checked={bucket.enabled}
-                  onClick={() =>
-                    patch((prev) => {
-                      const buckets = prev.imageStorage.buckets.map((item) =>
-                        item.id === bucket.id ? { ...item, enabled: !item.enabled } : item
-                      );
-                      const defaultBucketId =
-                        buckets.find((item) => item.id === prev.imageStorage.defaultBucketId && item.enabled)?.id ||
-                        buckets.find((item) => item.enabled)?.id ||
-                        '';
-                      return { ...prev, imageStorage: { ...prev.imageStorage, buckets, defaultBucketId } };
-                    })
-                  }
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    patch((prev) => {
-                      const buckets = prev.imageStorage.buckets.filter((item) => item.id !== bucket.id);
-                      const defaultBucketId =
-                        prev.imageStorage.defaultBucketId === bucket.id
-                          ? buckets.find((item) => item.enabled)?.id || ''
-                          : prev.imageStorage.defaultBucketId;
-                      return { ...prev, imageStorage: { ...prev.imageStorage, buckets, defaultBucketId } };
-                    })
-                  }
-                  className="inline-flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-red-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  删除
-                </button>
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <input
-                value={bucket.baseUrl}
-                onChange={(event) =>
-                  patch((prev) => ({
-                    ...prev,
-                    imageStorage: {
-                      ...prev.imageStorage,
-                      buckets: prev.imageStorage.buckets.map((item) =>
-                        item.id === bucket.id ? { ...item, baseUrl: event.target.value } : item
-                      ),
-                    },
-                  }))
-                }
-                placeholder={bucket.provider === 'picui' ? '接口地址' : 'Endpoint 地址'}
-                className="rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-              />
-              <input
-                value={bucket.apiKey}
-                onChange={(event) =>
-                  patch((prev) => ({
-                    ...prev,
-                    imageStorage: {
-                      ...prev.imageStorage,
-                      buckets: prev.imageStorage.buckets.map((item) =>
-                        item.id === bucket.id ? { ...item, apiKey: event.target.value } : item
-                      ),
-                    },
-                  }))
-                }
-                placeholder={bucket.provider === 'picui' ? 'API Key' : 'Access Key'}
-                className="rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-              />
-            </div>
-
-            {bucket.provider === 's3-compatible' && (
-              <div className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {s3FieldMeta.map((field) => (
-                    <div key={field.key} className="space-y-2">
-                      <label className="text-sm text-foreground/60">{field.label}</label>
-                      <input
-                        value={bucket[field.key] || ''}
-                        onChange={(event) =>
-                          patch((prev) => ({
-                            ...prev,
-                            imageStorage: {
-                              ...prev.imageStorage,
-                              buckets: prev.imageStorage.buckets.map((item) =>
-                                item.id === bucket.id ? { ...item, [field.key]: event.target.value } : item
-                              ),
-                            },
-                          }))
-                        }
-                        placeholder={field.placeholder}
-                        className="w-full rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-                      />
-                    </div>
-                  ))}
-                </div>
-                <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/60 p-4">
-                  <div>
-                    <p className="text-sm text-foreground">Force Path Style</p>
-                    <p className="mt-1 text-xs text-foreground/30">
-                      MinIO、R2 等兼容服务通常建议开启；如果使用虚拟主机风格可关闭。
-                    </p>
-                  </div>
-                  <Switch
-                    checked={bucket.forcePathStyle !== false}
-                    onClick={() =>
-                      patch((prev) => ({
-                        ...prev,
-                        imageStorage: {
-                          ...prev.imageStorage,
-                          buckets: prev.imageStorage.buckets.map((item) =>
-                            item.id === bucket.id
-                              ? { ...item, forcePathStyle: item.forcePathStyle === false }
-                              : item
-                          ),
-                        },
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        ))}
-      </Card>
+        <Card icon={Database} title="存储桶">
+          <StorageSettings
+            value={config.imageStorage}
+            disabled={saving}
+            onChange={(imageStorage) => patch((prev) => ({ ...prev, imageStorage }))}
+          />
+        </Card>
       )}
 
       {tab === 'moderation' && (
@@ -686,32 +454,6 @@ function SiteConfigPageInner() {
 
       {tab === 'runtime' && (
       <Card icon={Zap} title="运行参数">
-        <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
-          <div>
-            <p className="text-sm text-foreground">视频加速</p>
-            <p className="mt-1 text-xs text-foreground/30">替换视频域名到你的代理地址。</p>
-          </div>
-          <Switch
-            checked={config.videoProxyEnabled}
-            onClick={() =>
-              patch((prev) => ({
-                ...prev,
-                videoProxyEnabled: !prev.videoProxyEnabled,
-              }))
-            }
-          />
-        </div>
-        <input
-          value={config.videoProxyBaseUrl}
-          onChange={(event) =>
-            patch((prev) => ({
-              ...prev,
-              videoProxyBaseUrl: event.target.value,
-            }))
-          }
-          placeholder="视频加速域名"
-          className="w-full rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-        />
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
             <label className="text-sm text-foreground/50">图片请求上限 / 窗口秒数</label>

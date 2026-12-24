@@ -1,6 +1,7 @@
 import type { Generation } from '@/types';
+import { isPostgres } from '../db-adapter';
 import { getAdapter } from './connection';
-import { generationListColumns, mapGenerationListRow } from './generation-row';
+import { generationField, generationListColumns, mapGenerationListRow } from './generation-row';
 import { ensureDatabase } from './ready';
 import { CacheKeys, CacheTTL, withCache } from '../cache';
 
@@ -63,9 +64,10 @@ async function loadUserGenerations(
 
   const query = options.query?.trim().slice(0, 128);
   if (query) {
-    whereClauses.push(`(INSTR(LOWER(prompt), LOWER(?)) > 0
-      OR INSTR(LOWER(JSON_UNQUOTE(JSON_EXTRACT(params, '$.model'))), LOWER(?)) > 0
-      OR INSTR(LOWER(JSON_UNQUOTE(JSON_EXTRACT(params, '$.modelName'))), LOWER(?)) > 0)`);
+    const position = isPostgres() ? 'STRPOS' : 'INSTR';
+    whereClauses.push(`(${position}(LOWER(prompt), LOWER(?)) > 0
+      OR ${position}(LOWER(${generationField('model')}), LOWER(?)) > 0
+      OR ${position}(LOWER(${generationField('modelName')}), LOWER(?)) > 0)`);
     values.push(query, query, query);
   }
   const direction = options.oldest ? 'ASC' : 'DESC';
@@ -152,9 +154,9 @@ export async function getPendingGenerations(
       const [rows] = await db.execute(
         `SELECT
            id, type, prompt, status, created_at, updated_at,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.modelId')) AS param_model_id,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.model')) AS param_model,
-           JSON_EXTRACT(params, '$.progress') AS param_progress
+           ${generationField('modelId')} AS param_model_id,
+           ${generationField('model')} AS param_model,
+           ${generationField('progress')} AS param_progress
          FROM generations WHERE ${whereClauses.join(' AND ')} ORDER BY created_at DESC LIMIT ${safeLimit}`,
         values
       );

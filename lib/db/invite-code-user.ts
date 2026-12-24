@@ -1,7 +1,9 @@
 import type { InviteCode } from '@/types';
-import { cache, CacheKeys, CacheTTL, withCache } from '../cache';
+import { cache, invalidateUserCache, CacheKeys, CacheTTL, withCache } from '../cache';
 import { generateId } from '../utils';
 import { getAdapter } from './connection';
+import { isPostgres } from '../db-adapter';
+import { ensureDatabase } from './ready';
 import { getPublicSystemConfig } from './system-config-public';
 
 function userInviteCodeCacheKey(userId: string): string {
@@ -26,6 +28,7 @@ async function codesTablesExist(db: ReturnType<typeof getAdapter>): Promise<bool
 
 export async function initializeCodesTables(): Promise<void> {
   if (tablesInitialized) return;
+  if (isPostgres()) return ensureDatabase();
 
   const db = getAdapter();
   if (await codesTablesExist(db)) {
@@ -186,7 +189,7 @@ export async function getInviteCodeByCode(code: string): Promise<InviteCode | nu
 
   const [rows] = await db.execute(
     `SELECT id, code, creator_id, used_by, used_at, bonus_points, creator_bonus, expires_at, created_at
-     FROM invite_codes WHERE code = ?`,
+     FROM invite_codes WHERE code = UPPER(?)`,
     [code]
   );
   const arr = rows as any[];
@@ -229,17 +232,31 @@ export async function applyInviteCode(
 
   const db = getAdapter();
   const now = Date.now();
-  await db.execute(
-    'UPDATE invite_codes SET used_by = ?, used_at = ? WHERE id = ? AND used_by IS NULL',
-    [userId, now, inviteCode.id]
-  );
-
-  const { updateUserBalance } = await import('./user-balance');
-  const bonusWrites = [updateUserBalance(userId, inviteCode.bonusPoints, 'clamp')];
-  if (inviteCode.creatorBonus > 0) {
-    bonusWrites.push(updateUserBalance(inviteCode.creatorId, inviteCode.creatorBonus, 'clamp'));
+  const unavailable = 'Invite code unavailable';
+  // Consistent row order prevents two reciprocal invitations from deadlocking.
+  const rewards = [{ id: userId, amount: inviteCode.bonusPoints }];
+  if (inviteCode.creatorBonus > 0) rewards.push({ id: inviteCode.creatorId, amount: inviteCode.creatorBonus });
+  rewards.sort((a, b) => a.id.localeCompare(b.id));
+  try {
+    await db.writeAtomically([
+      {
+        sql: `UPDATE invite_codes SET used_by = ?, used_at = ?
+              WHERE id = ? AND used_by IS NULL AND (expires_at IS NULL OR expires_at = 0 OR expires_at > ?)
+              AND bonus_points = ? AND creator_bonus = ?`,
+        params: [userId, now, inviteCode.id, now, inviteCode.bonusPoints, inviteCode.creatorBonus],
+        requireChange: unavailable,
+      },
+      ...rewards.map(({ id, amount }) => ({
+        sql: 'UPDATE users SET balance = balance + ?, updated_at = ? WHERE id = ?',
+        params: [amount, now, id],
+        requireChange: 'Invite account unavailable',
+      })),
+    ]);
+  } catch (error) {
+    if (error instanceof Error && error.message === unavailable) return { success: false, error: '邀请码已失效' };
+    throw error;
   }
-  await Promise.all(bonusWrites);
+  for (const { id } of rewards) invalidateUserCache(id);
 
   invalidateUserInviteCode(inviteCode.creatorId);
   return { success: true, bonusPoints: inviteCode.bonusPoints };

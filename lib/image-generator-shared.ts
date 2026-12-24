@@ -17,6 +17,8 @@ export interface ImageGenerateRequest {
   imageSize?: string;
   quality?: string;
   images?: Array<{ mimeType: string; data: string }>;
+  videos?: Array<{ mimeType: string; data: string }>;
+  safetyIdentifier?: string;
   idempotencyKey?: string;
 }
 
@@ -45,20 +47,6 @@ export async function downloadImageAsBase64(imageUrl: string): Promise<string> {
   const base64 = buffer.toString('base64');
   const contentType = response.headers.get('content-type') || 'image/jpeg';
   return `data:${contentType};base64,${base64}`;
-}
-
-// 上传图片到图床获取 URL
-export async function uploadImageForApi(
-  imageData: string,
-  index: number
-): Promise<string> {
-  const filename = `input_${Date.now()}_${index}.jpg`;
-  const { uploadToPicUI } = await import('./picui');
-  const url = await uploadToPicUI(imageData, filename, { preferDirectS3Url: true });
-  if (!url) {
-    throw new Error('参考图上传失败，请检查默认图床桶配置');
-  }
-  return url;
 }
 
 export const GENERATION_POST_RETRY_OPTIONS = { attempts: 1 };

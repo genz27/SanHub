@@ -34,6 +34,7 @@ const nextConfig = {
     serverComponentsExternalPackages: [
       'better-sqlite3',
       'mysql2',
+      'pg',
       '@aws-sdk/client-s3',
       'undici',
       'bcryptjs',

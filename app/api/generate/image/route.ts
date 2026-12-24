@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -8,7 +9,10 @@ import { failOrCancelGeneration, updateGeneration } from '@/lib/db/generation-mu
 import { getRateLimitConfig } from '@/lib/db/system-config-rate-limit';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { assertPromptsAllowed, isPromptBlockedError } from '@/lib/prompt-blocklist';
-import { normalizeAspectRatio, resolveImageSize } from '@/lib/image-sizing';
+import { imageInputBytes, imageRequestOptions } from '@/lib/image-request';
+import { imageReferenceMaxBytes, imageVideoLimits } from '@/lib/image-capabilities';
+import { readVideo, videoReferenceDigest, videoSubmission, VideoInputError } from '@/lib/video-upload';
+import { referenceError } from '@/lib/video-references';
 import { persistGenerationReferenceImages } from '@/lib/generation-reference-media';
 import { validReference, MAX_REFERENCE_BYTES, type ReferenceImage } from '@/lib/media-input';
 import type { Generation } from '@/types';
@@ -51,7 +55,9 @@ export async function POST(request: NextRequest) {
     if (!rate.allowed) {
       return NextResponse.json({ error: 'Too many requests' }, { status: 429, headers: rate.headers });
     }
-    const body = await request.json().catch(() => null);
+    const submission = await videoSubmission(request, 10).catch(() => null);
+    if (!submission) return invalid('Invalid image request or upload too large');
+    const { data: body, videos } = submission;
     if (!body || typeof body.modelId !== 'string' || typeof body.prompt !== 'string') {
       return invalid('Model and prompt are required');
     }
@@ -67,13 +73,17 @@ export async function POST(request: NextRequest) {
     }
     const { model, channel } = config;
     if (!prompt && !model.allowEmptyPrompt) return invalid('Prompt is required');
-    const inputs = body.images ?? [];
+    const inputs = body.files ?? body.images ?? [];
     const references = body.referenceImages ?? [];
     if (!Array.isArray(inputs) || !Array.isArray(references)) return invalid('Invalid image list');
     const count = inputs.length + references.length + Number(!!body.referenceImageUrl);
-    if (count > (model.features.multipleImages ? 10 : 1) || (count && !model.features.imageToImage) ||
-        (!count && (model.requiresReferenceImage || !model.features.textToImage))) {
-      return invalid('Unsupported reference image count');
+    const clipLimits = imageVideoLimits(channel.type, model.apiModel);
+    if (videos.length && (!clipLimits || videos.length > clipLimits.videos)) return invalid('Unsupported video input');
+    let options;
+    try {
+      options = imageRequestOptions(channel.type, model, body, count, prompt);
+    } catch (error) {
+      return invalid((error as Error).message);
     }
     const urls: string[] = body.referenceImageUrl ? [body.referenceImageUrl, ...references] : references;
     if (!inputs.every(validReference) || urls.some(url => typeof url !== 'string' || !url ||
@@ -81,30 +91,46 @@ export async function POST(request: NextRequest) {
     const images: ReferenceImage[] = [...inputs];
     const origin = request.nextUrl.origin;
     const userId = session.user.id;
+    const videoBytes = videos.reduce((sum, video) => sum + video.size, 0);
+    let bytes;
+    try {
+      bytes = imageInputBytes(channel.type, model.apiModel, images, videoBytes);
+    } catch (error) {
+      return invalid((error as Error).message);
+    }
     if (urls.length) {
       const { fetchReferenceImage } = await import('@/lib/reference-image');
       try {
-        const loaded = await Promise.all(urls.map(url => fetchReferenceImage(url, {
-          origin, userId, userRole: session.user.role, maxBytes: MAX_REFERENCE_BYTES,
-        })));
-        images.push(...loaded.map(image => ({ mimeType: image.mimeType, data: image.dataUrl })));
+        const maxBytes = imageReferenceMaxBytes(channel.type, model.apiModel);
+        for (let offset = 0; offset < urls.length; offset += 3) {
+          const loaded = await Promise.all(urls.slice(offset, offset + 3).map(url => fetchReferenceImage(url, {
+            origin, userId, userRole: session.user.role, maxBytes,
+          })));
+          const batch = loaded.map(image => ({ mimeType: image.mimeType, data: image.dataUrl }));
+          if (!batch.every(validReference)) return invalid('Invalid reference image');
+          bytes = imageInputBytes(channel.type, model.apiModel, batch, bytes);
+          images.push(...batch);
+        }
       } catch {
         return invalid('Reference image is unavailable');
       }
-      if (!images.every(validReference)) return invalid('Invalid reference image');
     }
 
-    const { size, aspectRatio: inferred } = resolveImageSize(body.size);
-    const aspectRatio = typeof body.aspectRatio === 'string' ? normalizeAspectRatio(body.aspectRatio) : inferred;
-    const imageSize = typeof body.imageSize === 'string' ? body.imageSize : undefined;
-    const quality = typeof body.quality === 'string' ? body.quality : undefined;
-    if ((body.aspectRatio && !aspectRatio) || (aspectRatio && model.aspectRatios.length &&
-        !model.aspectRatios.includes(aspectRatio)) || (imageSize && !model.imageSizes?.includes(imageSize))) {
-      return invalid('Invalid image size or aspect ratio');
+    const referenceVideos: ReferenceImage[] = [];
+    if (videos.length && clipLimits) {
+      try {
+        const clips = await Promise.all(videos.map(file => readVideo(file, clipLimits)));
+        const problem = referenceError(clipLimits, images.length, clips.map(clip => clip.seconds), bytes);
+        if (problem) return invalid(problem);
+        referenceVideos.push(...clips.map(clip => clip.file));
+      } catch (error) {
+        return invalid(error instanceof VideoInputError ? error.message : 'Invalid reference video');
+      }
     }
     const params = {
-      modelId: model.id, model: model.apiModel, modelName: model.name, size, imageSize, quality,
-      aspectRatio: aspectRatio || model.defaultAspectRatio, imageCount: images.length, clientRequestId, progress: 0,
+      modelId: model.id, model: model.apiModel, modelName: model.name, ...options,
+      imageCount: images.length, videoCount: referenceVideos.length || undefined, clientRequestId, progress: 0,
+      referenceDigest: videoReferenceDigest([...images, ...referenceVideos]),
     };
     const { generation, created } = await admitGeneration({
       userId, prompt, params, cost: model.costPerGeneration, status: 'pending', balancePrecharged: true,
@@ -112,7 +138,8 @@ export async function POST(request: NextRequest) {
       resultUrl: '',
     });
     if (created) {
-      void runImage(generation, { ...params, prompt, images }, config, origin)
+      const safetyIdentifier = createHash('sha256').update(userId).digest('hex');
+      void runImage(generation, { ...params, prompt, images, videos: referenceVideos, safetyIdentifier }, config, origin)
         .catch(error => console.error('Image settlement failed', generation.id, error));
     }
     const { id, status, type } = generation;

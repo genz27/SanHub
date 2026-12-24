@@ -16,11 +16,17 @@ import { useActiveMedia } from './use-active-media';
 
 const Gallery = memo(ResultGallery);
 
-type InitialFeed = { kind: MediaKind; completed: Generation[]; tasks: PendingGenerationTask[] };
+type InitialFeed = { completed: Generation[]; tasks: PendingGenerationTask[] };
 
-function StudioView({ kind, models, referenceId, initial }: {
-  kind: MediaKind; models: Choice[]; referenceId: string | null; initial?: InitialFeed;
-}) {
+export function MediaStudio({ models, initial }: { models: Choice[]; initial?: InitialFeed }) {
+  const params = useSearchParams();
+  const referenceId = params.get('referenceId');
+  const requested = params.get('mode') === 'video' ? 'video' : 'image';
+  const available = referenceId && models.some(m => m.reference) ? models.filter(m => m.reference) : models;
+  const [selection, setSelection] = useState('');
+  const selected = available.find(m => m.kind === requested && m.id === selection)
+    || available.find(m => m.kind === requested) || available[0];
+  const kind = selected?.kind || requested;
   const [completed, setCompleted] = useState<Generation[]>(initial?.completed ?? []);
   const [tasks, setTasks] = useState<Task[]>(initial?.tasks ?? []);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -36,7 +42,7 @@ function StudioView({ kind, models, referenceId, initial }: {
   const refresh = useCallback(async () => {
     const current = ++version.current;
     try {
-      const feed = await fetchGenerationFeed(24, kind, 200);
+      const feed = await fetchGenerationFeed(36, 'all', 200);
       if (disposed.current || current !== version.current) return;
       const failures = feed.generations.filter(g => g.status === 'failed').map(buildTaskFromGeneration);
       setTasks([...feed.pending, ...rejectDismissedFailedTasks(failures)]);
@@ -47,24 +53,33 @@ function StudioView({ kind, models, referenceId, initial }: {
     } finally {
       if (current === version.current) setLoading(false);
     }
-  }, [kind, rejectDismissedFailedTasks]);
+  }, [rejectDismissedFailedTasks]);
   useEffect(() => {
     disposed.current = false;
     let cancelled = false;
     if (!hasInitial.current) queueMicrotask(() => { if (!cancelled) void refresh(); });
     return () => { cancelled = true; disposed.current = true; };
   }, [refresh]);
-  useActiveMedia(kind, active, pending => {
+  useActiveMedia('all', active, pending => {
     setTasks(current => [...pending, ...current.filter(t => t.status === 'failed')]);
   }, async () => { await Promise.all([refresh(), update()]); });
 
   const switchMode = useCallback((mode: MediaKind, id?: string) => {
-    const params = new URLSearchParams({ mode });
-    if (id) params.set('referenceId', id);
-    if (id && mode === kind) setReuseCount(value => value + 1);
-    window.history.replaceState(null, '', '/create?' + params);
-  }, [kind]);
-  const reuse = useCallback((generation: Generation, mode: MediaKind) => switchMode(mode, generation.id), [switchMode]);
+    const query = new URLSearchParams({ mode });
+    if (id) query.set('referenceId', id);
+    window.history.replaceState(null, '', '/create?' + query);
+  }, []);
+  useEffect(() => {
+    if (params.get('mode') !== kind) switchMode(kind, referenceId || undefined);
+  }, [params, kind, referenceId, switchMode]);
+
+  const reuse = useCallback((generation: Generation) => {
+    const target = selected?.reference ? selected : models.find(m => m.reference);
+    if (!target) return toast({ title: '暂无支持参考图的模型' });
+    setSelection(target.id);
+    setReuseCount(n => n + 1);
+    switchMode(target.kind, generation.id);
+  }, [models, selected, switchMode]);
 
   const removeGeneration = useCallback(async (generation: Generation) => {
     if (busyId || !confirm('确认删除这条作品？删除后将无法继续访问。')) return;
@@ -106,30 +121,13 @@ function StudioView({ kind, models, referenceId, initial }: {
                 onClearFailedTasks={() => void clearFailedTasks(tasks)} clearingFailedTasks={clearingFailedTasks} />}
         </div>
       </div>
-      <Composer key={reuseCount} kind={kind} models={models} referenceId={referenceId}
-        onSwitch={switchMode} onSubmit={task => {
+      <Composer key={reuseCount} models={models} selected={selected} referenceId={referenceId}
+        onSelect={model => { setSelection(model.id); switchMode(model.kind); }}
+        onClearReference={() => switchMode(kind)} onSubmit={task => {
           version.current++;
           setLoading(false);
           setTasks(current => [task, ...current]);
         }} />
     </div>
   );
-}
-
-export function MediaStudio({ images, videos, initial }: {
-  images: Choice[]; videos: Choice[]; initial?: InitialFeed;
-}) {
-  const firstFeed = useRef(initial);
-  useEffect(() => { firstFeed.current = undefined; }, []);
-  const params = useSearchParams();
-  const kind = params.get('mode') === 'video' ? 'video' : 'image';
-  useEffect(() => {
-    if (params.get('mode') === kind) return;
-    const query = new URLSearchParams(params);
-    query.set('mode', kind);
-    window.history.replaceState(null, '', '/create?' + query);
-  }, [params, kind]);
-  return <StudioView key={kind} kind={kind} models={kind === 'image' ? images : videos}
-    initial={firstFeed.current?.kind === kind ? firstFeed.current : undefined}
-    referenceId={params.get('referenceId')} />;
 }

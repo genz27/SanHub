@@ -21,7 +21,7 @@ export async function runVideo(
       if (progress - lastProgress < 5) return;
       lastProgress = progress;
       void updateGenerationProgress(id, progress).catch(error => console.warn('Progress write failed', error));
-    }, config);
+    }, config, userId);
     const { saveMediaAsync, saveVideoResponse } = await import('@/lib/media-storage');
     const resultUrl = 'content' in result
       ? await saveVideoResponse(id, result.content, publicBaseUrl)

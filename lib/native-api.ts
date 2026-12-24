@@ -103,13 +103,13 @@ export function appendImage(form: FormData, field: string, image: Image) {
   form.append(field, new Blob([bytes], { type: image.mimeType }), 'reference.' + image.mimeType.split('/')[1]);
 }
 
-export async function waitForMedia(read: () => Promise<string | undefined>) {
+export async function waitForMedia(read: () => Promise<string | undefined>, intervalMs?: number) {
   const deadline = Date.now() + 15 * 60 * 1000;
   let delay = 1500;
   while (Date.now() < deadline) {
     const url = await read();
     if (url) return url;
-    await new Promise(resolve => setTimeout(resolve, delay));
+    await new Promise(resolve => setTimeout(resolve, intervalMs ?? delay));
     delay = Math.min(6000, delay * 1.5);
   }
   throw new Error('Media generation timed out');
@@ -127,7 +127,8 @@ export async function googleInteraction(
   ];
   const job = await api.json(url, {
     model, input, response_format: format,
-    generation_config: videos.length ? { video_config: { task: 'reference_to_video' } } : undefined,
+    generation_config: format.type === 'video' && videos.length
+      ? { video_config: { task: 'reference_to_video' } } : undefined,
   });
   let first = true;
   return waitForMedia(async () => {

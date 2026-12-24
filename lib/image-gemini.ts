@@ -2,11 +2,11 @@ import type { ImageGenerateRequest } from './image-generator-shared';
 import { googleInteraction, imageBytes, type NativeApi } from './native-api';
 
 export async function googleImage(api: NativeApi, model: string, request: ImageGenerateRequest) {
-  const { prompt, images = [], aspectRatio, imageSize } = request;
+  const { prompt, images = [], videos = [], aspectRatio, imageSize, size } = request;
   if (api.type === 'gemini' && model.startsWith('gemini-nano-banana-')) {
     return googleInteraction(api, model, prompt, images, {
       type: 'image', aspect_ratio: aspectRatio, image_size: imageSize,
-    });
+    }, videos);
   }
   const root = api.base + (api.type === 'vertex' ? '/publishers/google' : '');
   const data = await api.json(root + '/models/' + encodeURIComponent(model) + ':generateContent', {
@@ -14,12 +14,12 @@ export async function googleImage(api: NativeApi, model: string, request: ImageG
       role: 'user',
       parts: [
         { text: prompt },
-        ...images.map(image => ({ inlineData: { mimeType: image.mimeType, data: imageBytes(image) } })),
+        ...[...images, ...videos].map(input => ({ inlineData: { mimeType: input.mimeType, data: imageBytes(input) } })),
       ],
     }],
     generationConfig: {
       responseModalities: ['TEXT', 'IMAGE'],
-      imageConfig: { aspectRatio, imageSize },
+      imageConfig: size ? { imageSize: size } : { aspectRatio, imageSize },
     },
   });
   for (const part of data.candidates?.[0]?.content?.parts ?? []) {

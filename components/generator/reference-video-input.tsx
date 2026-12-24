@@ -2,7 +2,7 @@
 
 import { useRef } from 'react';
 import { Film, Plus, X } from 'lucide-react';
-import type { VideoLimits } from '@/lib/video-references';
+import { videoSizeError, type VideoLimits } from '@/lib/video-references';
 import { toast } from '@/components/ui/toaster';
 
 export type Clip = { file: File; preview: string; seconds: number };
@@ -23,13 +23,16 @@ async function loadClip(file: File, limits: VideoLimits): Promise<Clip> {
       video.src = preview;
     });
     if (!Number.isFinite(seconds) || seconds <= 0 || seconds < limits.minSeconds || seconds > limits.maxSeconds) {
-      throw new Error('视频时长应为 ' + (limits.minSeconds || 0) + '–' + limits.maxSeconds + ' 秒');
+      throw new Error('视频时长应为 ' + (limits.minSeconds ? limits.minSeconds + '–' : '≤ ') + limits.maxSeconds + ' 秒');
     }
+    const sizeError = videoSizeError(limits, video.videoWidth, video.videoHeight);
+    if (sizeError) throw new Error(sizeError);
     return { file, preview, seconds };
   } catch (error) {
     URL.revokeObjectURL(preview);
     throw error;
   } finally {
+    video.onloadedmetadata = video.onerror = null;
     video.removeAttribute('src');
     video.load();
   }
@@ -45,6 +48,11 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy }: 
     if (busy.current || !list.length) return;
     if (list.length + clips.length > limits.videos) {
       toast({ title: '当前设置最多支持 ' + limits.videos + ' 段视频', variant: 'destructive' });
+      return;
+    }
+    if (list.reduce((bytes, file) => bytes + file.size, 0) +
+        clips.reduce((bytes, item) => bytes + item.file.size, 0) > limits.maxBytes) {
+      toast({ title: '本站素材合计上限为 ' + limits.maxBytes / 1024 / 1024 + ' MiB', variant: 'destructive' });
       return;
     }
     busy.current = true;
@@ -71,18 +79,18 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy }: 
         onChange={e => { void receive(Array.from(e.target.files || [])); e.target.value = ''; }} />
       {clips.map((clip, index) => (
         <div className="relative" key={clip.preview}>
-          <video className="h-20 w-24 rounded-lg border object-cover" muted playsInline preload="metadata" src={clip.preview} />
+          <video className="h-[68px] w-[84px] rounded-lg border object-cover" muted playsInline preload="metadata" src={clip.preview} />
           <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px]">{index + 1} · {clip.seconds.toFixed(1)}s</span>
           <button type="button" aria-label="移除参考视频" onClick={() => onRemove(index)}
             className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full border bg-card"><X size={13} /></button>
         </div>
       ))}
       {clips.length < limits.videos && (
-        <button type="button" className="flex h-20 w-24 flex-col items-center justify-center rounded-lg border-2 border-dashed border-border/70 text-foreground/60 hover:border-foreground/50"
+        <button type="button" className="flex h-[68px] w-[84px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-border/70 text-foreground/60 hover:border-foreground/50"
           onClick={() => input.current?.click()}>
           {clips.length ? <Plus size={18} /> : <Film size={18} />}
           <span className="mt-1 text-[10px]">{limits.edit ? '参考视频 · 编辑' : '参考视频'}</span>
-          <span className="text-[9px]">{limits.mov ? 'MP4 / MOV' : 'MP4'} · {limits.minSeconds ? limits.minSeconds + '–' : '≤'}{limits.maxSeconds}s</span>
+          <span className="text-[9px]">{limits.maxSeconds >= 60 ? 'MP4 / MOV' : (limits.mov ? 'MP4 / MOV' : 'MP4') + ' · ' + (limits.minSeconds ? limits.minSeconds + '–' : '≤') + limits.maxSeconds + 's'}</span>
         </button>
       )}
     </div>

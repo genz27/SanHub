@@ -53,13 +53,13 @@ const DEFAULT_PUBLIC_SYSTEM_CONFIG: PublicSystemConfig = {
 function mapPublicSystemConfig(row: any): PublicSystemConfig {
   return {
     registerEnabled: Boolean(row.register_enabled),
-    defaultBalance: row.default_balance || 100,
+    defaultBalance: Number(row.default_balance ?? 100),
     featureFlags: DEFAULT_PUBLIC_SYSTEM_CONFIG.featureFlags,
     inviteSettings: {
       enabled: row.invite_enabled !== 0,
       rewardEnabled: row.invite_reward_enabled !== 0,
-      inviteeBonusPoints: Number(row.invite_invitee_bonus) || 100,
-      inviterBonusPoints: Number(row.invite_inviter_bonus) || 50,
+      inviteeBonusPoints: Number(row.invite_invitee_bonus ?? 100),
+      inviterBonusPoints: Number(row.invite_inviter_bonus ?? 50),
     },
     siteConfig: {
       siteName: resolveSiteCopy(row.site_name, DEFAULT_SITE_NAME),

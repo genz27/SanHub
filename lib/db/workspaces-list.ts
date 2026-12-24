@@ -26,7 +26,7 @@ export async function getWorkspaceSummaries(
       const params: unknown[] = [userId];
 
       if (search) {
-        sql += ' AND name LIKE ?';
+        sql += ' AND LOWER(name) LIKE LOWER(?)';
         params.push(`%${search}%`);
       }
 

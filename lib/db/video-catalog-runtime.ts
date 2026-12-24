@@ -2,9 +2,8 @@ import type { VideoChannel, VideoChannelType, VideoModel } from '@/types';
 import { getAdapter } from './connection';
 import {
   parseVideoConfigObject,
-  parseVideoDurations,
-  parseVideoAspectRatios,
-  parseVideoFeatures,
+  videoCatalogOptions,
+  videoCatalogFeatures,
 } from './video-catalog-parse';
 import { ensureDatabase } from './ready';
 import { CacheKeys, CacheTTL, withCache } from '../cache';
@@ -44,11 +43,8 @@ export async function getVideoModelWithChannel(modelId: string): Promise<{
       apiModel: row.api_model,
       baseUrl: row.model_base_url || undefined,
       apiKey: row.model_api_key || undefined,
-      features: parseVideoFeatures(row.features),
-      aspectRatios: parseVideoAspectRatios(row.aspect_ratios),
-      durations: parseVideoDurations(row.durations),
-      defaultAspectRatio: row.default_aspect_ratio || 'landscape',
-      defaultDuration: row.default_duration || '8s',
+      features: videoCatalogFeatures(row),
+      ...videoCatalogOptions(row),
       videoConfigObject: parseVideoConfigObject(row.video_config_object),
       highlight: false,
       enabled: Boolean(row.enabled),

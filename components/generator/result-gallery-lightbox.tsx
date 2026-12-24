@@ -11,7 +11,6 @@ import {
   Loader2,
   Pencil,
   Trash2,
-  Video,
   X,
 } from 'lucide-react';
 import type { Generation } from '@/types';
@@ -170,37 +169,10 @@ export function ResultGalleryLightbox({
                     </button>
                   )}
                   {canReuse && onReuseGeneration && (
-                    <div className="space-y-2">
-                      <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-foreground/35">
-                        以此继续
-                      </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          onClick={() => onReuseGeneration(selected, 'image')}
-                          className="group flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left transition-colors hover:border-white/20 hover:bg-white/[0.06]"
-                        >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-foreground/8 text-foreground/70 group-hover:text-foreground">
-                            <ImageIcon className="h-4 w-4" />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-sm font-medium text-foreground">图片创作</span>
-                            <span className="block text-[11px] text-muted-foreground">用此图继续出图</span>
-                          </span>
-                        </button>
-                        <button
-                          onClick={() => onReuseGeneration(selected, 'video')}
-                          className="group flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left transition-colors hover:border-white/20 hover:bg-white/[0.06]"
-                        >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-foreground/8 text-foreground/70 group-hover:text-foreground">
-                            <Video className="h-4 w-4" />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-sm font-medium text-foreground">视频创作</span>
-                            <span className="block text-[11px] text-muted-foreground">用此图生成视频</span>
-                          </span>
-                        </button>
-                      </div>
-                    </div>
+                    <button type="button" onClick={() => onReuseGeneration(selected, 'image')}
+                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border bg-white/5 text-sm hover:bg-white/10">
+                      <ImageIcon className="h-4 w-4" />用作参考图
+                    </button>
                   )}
                   <div className="flex gap-2">
                     <button

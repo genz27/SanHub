@@ -44,7 +44,7 @@ export async function getAllUsers(options: {
   const params: unknown[] = [];
 
   if (search) {
-    sql += ' WHERE email LIKE ? OR name LIKE ?';
+    sql += ' WHERE LOWER(email) LIKE LOWER(?) OR LOWER(name) LIKE LOWER(?)';
     const term = `%${search}%`;
     params.push(term, term);
   }
@@ -73,7 +73,7 @@ export async function getUsersCount(search?: string): Promise<number> {
   const params: unknown[] = [];
 
   if (term) {
-    sql += ' WHERE email LIKE ? OR name LIKE ?';
+    sql += ' WHERE LOWER(email) LIKE LOWER(?) OR LOWER(name) LIKE LOWER(?)';
     const like = `%${term}%`;
     params.push(like, like);
   }

@@ -226,7 +226,7 @@ export function ReferenceImageInput({
   return (
     <div className="flex shrink-0 items-start gap-2">
     <div
-      className="relative w-24"
+      className="relative w-[84px]"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -250,7 +250,7 @@ export function ReferenceImageInput({
           fileInputRef.current?.click();
         }}
         className={cn(
-          'relative flex h-20 w-24 flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-dashed transition-all',
+          'relative flex h-[68px] w-[84px] flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-dashed transition-all',
           isDragging
             ? 'border-sky-500 bg-sky-500/10'
             : previewUrl
@@ -461,7 +461,7 @@ export function ReferenceImageInput({
         <button
           type="button"
           onClick={onOpenSketch}
-          className="flex h-20 w-24 flex-col items-center justify-center rounded-lg border-2 border-dashed border-sky-500/40 bg-sky-500/8 text-sky-200 transition-colors hover:border-sky-400 hover:bg-sky-500/14"
+          className="flex h-[68px] w-[84px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-sky-500/40 bg-sky-500/8 text-sky-200 transition-colors hover:border-sky-400 hover:bg-sky-500/14"
           title="在网页里打开草图，直接画图、改文字和简单图形"
         >
           <PenLine className="mb-1 h-5 w-5" />

@@ -1,184 +1,66 @@
 # SanHub
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Next.js-14-black?style=flat-square&logo=next.js" alt="Next.js" />
-  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/UI-Vercel_dark-111111?style=flat-square" alt="Vercel dark UI" />
-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" />
-</p>
+SanHub 是一个自托管的 AI 图片与视频创作平台。写好提示词，选一个模型，上传需要的参考素材，就能在同一页生成图片和视频。切换模型时，提示词和上方的作品都留在原处。
 
-<p align="center">
-  自托管图片与视频生成平台
-</p>
+[创作流程](#创作流程) · [模型与渠道](#模型与渠道) · [历史与存储](#历史与存储) · [接口文档](#接口文档)
 
-## 使用
+![SanHub 创作页。图片和视频按原比例排列，底部为模型、素材、提示词与生成参数](docs/screenshots/studio.png)
 
-1. 管理员在 `/admin/image-channels` 或 `/admin/video-channels` 添加渠道，选择厂商、填写 API Base URL 和密钥。
-2. 点击「导入模型 → 拉取完整模型列表」，搜索并勾选模型。列表包含服务端返回的全部 ID，非媒体项会标注。也可按官方 ID 手工添加。
-3. 在模型编辑页设置图片单价或不同时长的视频积分。模型专用地址和密钥分别覆盖渠道默认值。
-4. 用户通过 `/create` 选择图片或视频，填写提示词，可按模型能力添加参考图。历史作品在 `/history` 查看和下载。
+## 创作流程
 
-前台只开放图片、视频两种创作入口。工作区、广场、角色卡、抽卡及聊天入口已隐藏。保留账号设置、积分、用户、邀请码、卡密、历史、公告和存储管理。已有数据不自动转换或清除。
+<img src="docs/screenshots/mobile.png" alt="手机端的 Nano Banana 3 创作界面" width="230" align="right">
 
-## 技术栈
+**从一张图开始。** 在模型列表中选择图片模型，输入描述。可以粘贴参考图、拖入文件，或将已完成的图片用作新任务的参考图。
 
-| 类别 | 技术 |
-|------|------|
-| 框架 | Next.js 14 App Router |
-| 语言 | TypeScript |
-| 样式 | Tailwind CSS，默认深色 |
-| 认证 | NextAuth.js Credentials |
-| 数据库 | SQLite 或 MySQL |
-| 对象存储 | 本地 `data/media`、PicUI、S3 兼容 |
-| 部署 | Docker / Vercel |
+**让画面动起来。** 选择视频模型，按模型能力添加参考图或视频。素材要求会注明格式、时长和本站上传上限。创作页只展示当前模型可用的比例、分辨率、质量和已定价时长。
 
-视频任务通过常驻 Node.js 进程异步处理。部署时请保证进程生命周期和持久化存储可覆盖生成耗时。进程中断后没有自动续跑机制，请核对上游任务和积分再处理，避免重复计费。
+**边生成边对比。** 图片与视频共用结果区。卡片按相同高度排列，宽度随作品比例变化。点击可以查看大图或播放视频。展开高级选项，开启「保留输入」即可重复使用当前提示词和素材。
 
-## 快速开始
+**先看费用再提交。** 生成按钮旁显示本次积分。图片按张计费，视频按时长计费。提交时同时记录任务并预扣积分，失败或取消按任务状态结算，避免重复退款。
 
-### Docker
+<br clear="right">
 
-```bash
-git clone https://github.com/genz27/sanhub.git
-cd sanhub
-docker-compose up -d
-```
+## 模型与渠道
 
-访问 http://localhost:3000
+管理员可以按厂商选择原生协议，自定义 API 地址和密钥。导入时可以拉取账号模型列表、搜索模型 ID、批量添加，也可为单个模型设置独立地址、密钥和价格。模型是否可用取决于账号权限、服务区域与厂商的在售状态。
 
-| 项目 | 值 |
-|------|-----|
-| 默认管理员邮箱 | `admin@sanhub.local` |
-| 默认管理员密码 | `sanhub123` |
+| 厂商 | 图片 | 视频 |
+| --- | --- | --- |
+| Meta | [Muse Image 2 / 1](https://dev.meta.ai/docs/muse-image#size) | [Muse Video 2](https://dev.meta.ai/docs/muse-video) |
+| OpenAI | [GPT Image 2、2.5 和 2.6](https://developers.openai.com/api/docs/guides/image-generation) | — |
+| Google Gemini API | [Nano Banana 系列](https://aistudio.google.com/docs/image-generation) | Gemini Omni |
+| Google Cloud | [Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3?hl=zh-cn)、2.1、Flash Image、Pro Image | Gemini Omni、Veo 3.1 |
+| xAI | Grok Imagine Image | Grok Imagine Video |
+| ModelScope、Gitee AI | 按渠道导入可用的生图模型 | — |
 
-首次登录后立刻改密码。
+同一个比例在不同模型里可能对应不同像素。例如 Muse Image 2 可提交精确宽高，GPT Image 的自定义宽高需为 16 的倍数，Nano Banana 支持的分辨率档位则由型号和所用接口决定。后台保留已配置的时长价格，新增时长需先定价。
 
-```bash
-docker-compose logs -f
-docker-compose down
-docker-compose up -d --build
-```
+## 历史与存储
 
-域名访问时在 `docker-compose.yml` 里设置：
+可按图片或视频筛选作品，按提示词或模型检索，查看详情、下载原件或批量清理。切换到其他标签页时暂停任务轮询。没有进行中的任务时，页面停止轮询。
 
-```yaml
-environment:
-  - NEXTAUTH_URL=https://your-domain.com
-  - ADMIN_EMAIL=admin@example.com
-  - ADMIN_PASSWORD=your-secure-password
-```
+![历史记录中的缩略图、视频预览、搜索和下载](docs/screenshots/history.png)
 
-本地 `localhost:3000` 不需要 `NEXTAUTH_URL`。
+**本地存储**保留生成文件的原件。列表按需读取缩略图，合并同时到达的相同提帧请求，不在磁盘写入预览副本。
 
-### 本地开发
+**对象存储**支持 Cloudflare R2、Amazon S3 和兼容 S3 的私有桶。作品、下载及参考素材经过身份与归属校验。切换保存位置后，已启用的旧桶仍可用于读取历史文件。
 
-```bash
-git clone https://github.com/genz27/sanhub.git
-cd sanhub
-npm install
-cp .env.example .env.local
-npm run dev
-```
+<details>
+<summary>查看存储桶设置</summary>
 
-`.env.local` 至少设置 `NEXTAUTH_SECRET`，以及首次管理员 `ADMIN_EMAIL` / `ADMIN_PASSWORD`。首次启动会建库并创建管理员。
+![网站配置中的本地存储与 Cloudflare R2、Amazon S3、S3 兼容选项](docs/screenshots/storage.png)
 
-## 数据库
+</details>
 
-| 类型 | 适用 |
-|------|------|
-| SQLite | 默认，开发或单机 |
-| MySQL | 生产、多实例 |
+后台还提供账号、积分、邀请码、兑换码、生成记录、用量统计和公告管理。数据库使用 PostgreSQL，事务、连接池和按用户建立的索引覆盖任务提交、结算和历史查询。
 
-```env
-DB_TYPE=sqlite
+## 接口文档
 
-# DB_TYPE=mysql
-MYSQL_HOST=localhost
-MYSQL_PORT=3306
-MYSQL_USER=root
-MYSQL_PASSWORD=password
-MYSQL_DATABASE=sanhub
-```
+- [模型列表与视频生成](API_V1_DOCUMENTATION.md)
+- [图片生成与编辑](IMAGE_API.md)
 
-仍兼容旧的 `DB_HOST` / `DB_USER` / `DB_NAME` 别名。
+服务接口使用独立的 `V1_API_KEY`。这类调用会产生厂商费用，独立于站内个人积分，密钥应留在服务端。
 
-## 渠道和厂商协议
+截图来自本地演示账号。示例照片来自 [Unsplash](https://unsplash.com/license)，视频预览使用 [MDN 花朵示例](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4)。页面中的模型名称和积分用于展示操作流程。
 
-| 后台协议 | 默认 API Base URL | 生成方式 |
-|---|---|---|
-| [Meta Muse](https://dev.meta.ai/docs/overview) | `https://api.meta.ai/v1` | 图片生成与编辑、视频创建均为 JSON。通过任务 ID 查询视频并下载 MP4 |
-| [OpenAI Images](https://developers.openai.com/api/docs/models) | `https://api.openai.com/v1` | 图片生成使用 JSON，编辑使用 multipart。示例 `gpt-image-2.6-sunburst` |
-| Google Gemini API | `https://generativelanguage.googleapis.com/v1beta` | Nano Banana 3 与 Omni 调用 Interactions，其他适用的图片模型调用 generateContent |
-| [Google Cloud](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3?hl=zh-cn) | `https://aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/global` | Nano Banana 3 调用 generateContent，Omni 使用 Interactions，Veo 使用长任务接口 |
-| xAI Grok | `https://api.grok.com/v1` | 图片生成与编辑、视频异步任务 |
-| ModelScope | `https://api-inference.modelscope.cn/v1` | 图片生成与任务查询。编辑模型的参考图需要可用的图片存储桶 |
-| Gitee AI | `https://ai.gitee.com/v1` | 图片生成 |
-
-- 示例与账号实际可用列表分开展示。Google 列表按页拉取，Google Cloud 来自发布商目录，具体可用性还取决于项目和区域。无法判定能力的 ID 须根据厂商文档核实。单次最多导入 200 项，同渠道已有 ID 跳过。
-- 自定义地址可含代理路径前缀。填写服务根地址或版本根地址，勿附带完整操作路径、查询参数或密钥。使用可信 HTTPS 地址。密钥保存在服务端数据库中，管理员响应只返回是否已配置。Google Gemini API 使用 `x-goog-api-key`，其他协议通过 Bearer 认证。
-- Google Cloud 需替换 `PROJECT_ID`，使用有效的 OAuth Access Token，过期后需更新。`gemini-nano-banana-3` 仅在 `locations/global` 可用。Veo 请按所在区域设置端点，例如 `https://us-central1-aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/us-central1`。
-- 多个 Key 用英文逗号分隔，列表按密钥取并集，生成时按请求轮换。建议仅合并模型权限一致的 Key。不同账号权限可用独立渠道或模型密钥。一次创建及后续轮询沿用同一 Key。
-- [OpenAI 已关闭 Sora 2 和 Videos API](https://developers.openai.com/api/docs/guides/video-generation)。历史 Videos 格式只适用于用户自行提供且仍实现该协议的服务。旧的聊天转图片或视频渠道不再接收新任务，需新建对应的厂商原生渠道，不会自动换厂商或改写模型 ID。
-
-## 数据库与性能验证
-
-站内提交在同一事务完成积分预扣、当日限额检查和任务写入。失败或取消通过条件写入和退款事务结算。SQLite 使用 WAL 和异步锁重试，MySQL 复用连接池并在单连接完成事务。本地视频按流保存，支持 Range 和 ETag。创作页和历史页仅在存在活动任务且页面可见时轮询。
-
-| 命令 | 验证范围 |
-|---|---|
-| `npm run type-check`、`npm run lint` | 静态检查 |
-| `node --test scripts/verify-native-media.cjs` | 模拟厂商、SQLite 事务和锁、模拟 MySQL 连接、媒体读取与缓存 |
-| `node -r ./scripts/load-typescript.cjs scripts/verify-image-sizing.ts` | 图片尺寸 |
-| `node scripts/bench-media.cjs` | 缓存失效微基准及 SQLite 锁竞争。可传入变更前快照的 `files` 目录作同机对照 |
-
-基准使用隔离测试库，不包含上游排队、推理、网络或真实生产负载。缓存为进程内缓存，多实例之间依赖过期时间刷新。
-
-## 图床
-
-| 方式 | 说明 |
-|------|------|
-| PicUI | 后台配置 Token 后上传，返回 URL |
-| S3 兼容 | 通过 `/cache/s3` 读回，支持 path prefix |
-| 本地文件 | `./data/media/` |
-| Data URL | 上传失败时的回退 |
-
-## 目录
-
-```
-sanhub/
-├── app/
-│   ├── (auth)/                 # login / register
-│   ├── (dashboard)/            # create, history, settings
-│   ├── (editor)/workspace/     # legacy editor, redirected
-│   ├── admin/                  # users, channels, site, billing
-│   └── api/                    # app and OpenAI-compatible v1
-├── components/
-│   ├── generator/              # image / video studio
-│   ├── history/                # gallery and lightbox
-│   ├── workspace/              # legacy editor nodes
-│   └── layout/                 # sidebar, dashboard shell
-├── lib/
-│   ├── db/                     # sliced reads/writes, no mega barrel on hot paths
-│   ├── image-*.ts              # image adapters, loaded per channel
-│   └── site-config.ts          # public site copy
-├── data/                       # sqlite + local media
-└── types/
-```
-
-## 环境变量
-
-完整列表见 [.env.example](./.env.example)。渠道密钥也可以只在管理后台配置。
-
-## API
-
-对外服务使用 `/api/v1`，设置独立的 `V1_API_KEY` 后可用。详见 [模型与视频 API](./API_V1_DOCUMENTATION.md) 和 [图片 API](./IMAGE_API.md)。该密钥具有服务级调用权限，产生厂商费用，独立于站内个人积分，请勿下发给浏览器。
-
-## 许可证
-
-[MIT License](./LICENSE)
-
----
-
-<p align="center">
-  <a href="https://github.com/genz27">genz27</a>
-</p>
+[MIT License](LICENSE)

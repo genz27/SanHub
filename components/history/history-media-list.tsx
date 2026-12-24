@@ -11,12 +11,13 @@ import {
   Trash2,
   Video,
 } from 'lucide-react';
+import { MediaPreview } from '@/components/ui/media-preview';
 import type { Generation } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { isVideoGenerationType } from '@/lib/generation-reference';
 import { displayPromptTitle } from '@/lib/region-edit-document';
 
-const MEDIA_ROOT_MARGIN = '600px 0px';
+const MEDIA_ROOT_MARGIN = '160px 0px';
 
 export type HistoryBadge = {
   label: string;
@@ -57,13 +58,12 @@ const GenerationCard = memo(function GenerationCard({
   onDelete,
 }: GenerationCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(false);
   const shouldLoadMedia = hasRequestedMedia;
 
   useEffect(() => {
-    if (hasRequestedMedia || isVideoGenerationType(gen.type)) return;
+    if (hasRequestedMedia) return;
 
     const element = cardRef.current;
     if (!element) return;
@@ -84,7 +84,7 @@ const GenerationCard = memo(function GenerationCard({
 
     observer.observe(element);
     return () => observer.disconnect();
-  }, [hasRequestedMedia, gen.type]);
+  }, [hasRequestedMedia]);
 
   const handleClick = useCallback(() => {
     if (selectMode) {
@@ -105,38 +105,19 @@ const GenerationCard = memo(function GenerationCard({
           : 'border-border/50 hover:border-sky-500/25'
       }`}
       onClick={handleClick}
+      onMouseEnter={() => { if (isVideo && !selectMode) setPlaying(true); }}
+      onMouseLeave={() => setPlaying(false)}
     >
       <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
         <span className="absolute top-1 left-1 z-10 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[9px] font-medium border border-emerald-500/20">
           已完成
         </span>
 
-        {isVideo ? (
-          <>
-            <div className="absolute inset-0 bg-gradient-to-br from-sky-900/30 to-background/80" />
-            <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-              <div className="w-8 h-8 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center shadow-lg">
-                <Play className="w-3.5 h-3.5 fill-white text-white translate-x-0.5" />
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            {imageFailed ? <ImageIcon aria-label="预览不可用" className="text-muted-foreground" /> : !imageLoaded && (
-              <div className="absolute inset-0 bg-card/60 animate-pulse" />
-            )}
-            {shouldLoadMedia && (
-              <img
-                src={gen.resultUrl}
-                alt={displayPromptTitle(gen.prompt)}
-                className={`w-full h-full object-cover transition-opacity duration-300 ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
-                loading="lazy"
-                decoding="async"
-                onLoad={() => setImageLoaded(true)}
-                onError={() => setImageFailed(true)}
-              />
-            )}
-          </>
+        {shouldLoadMedia && <MediaPreview item={gen} title={displayPromptTitle(gen.prompt)} play={playing && !selectMode} />}
+        {isVideo && !playing && (
+          <div className="absolute inset-0 grid place-items-center bg-black/15">
+            <Play className="h-8 w-8 rounded-full border border-white/20 bg-black/40 p-2.5 text-white" />
+          </div>
         )}
 
         {selectMode && (

@@ -1,4 +1,5 @@
 import type { ChannelType, ImageChannel, ImageModel } from '@/types';
+import { withImageCapabilities } from '../image-capabilities';
 import { getAdapter } from './connection';
 import { parseImageFeatures, parseImageResolutions, parseImageStringArray } from './image-catalog-parse';
 import { ensureDatabase } from './ready';
@@ -66,7 +67,7 @@ export async function getImageModelWithChannel(modelId: string): Promise<{
     };
 
     return {
-      model,
+      model: withImageCapabilities(channel.type, model.apiModel, model),
       channel,
       effectiveBaseUrl: model.baseUrl || channel.baseUrl,
       effectiveApiKey: model.apiKey || channel.apiKey,

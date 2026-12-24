@@ -1,13 +1,14 @@
-/* eslint-disable no-console */
+import { Transform, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { ImageBucketConfig } from '@/types';
 import { getImageStorageConfig } from './db/system-config-image-storage';
 import { fetchWithRetry } from './http-retry';
 import { getS3Client, loadS3Sdk } from './s3-cache';
+import { LOCAL_STORAGE_ID } from './storage-presets';
 import { loadUndici } from './undici-http';
 
 type UploadPayload = {
   buffer: Buffer;
-  extension: string;
   filename: string;
   mimeType: string;
   objectKey: string;
@@ -15,7 +16,6 @@ type UploadPayload = {
 
 type UploadOptions = {
   publicBaseUrl?: string;
-  preferDirectS3Url?: boolean;
 };
 
 const EXTENSION_BY_MIME: Record<string, string> = {
@@ -64,68 +64,27 @@ function ensureFilenameExtension(filename: string, extension: string): string {
   return `${trimmed}.${extension}`;
 }
 
-function parseUploadPayload(base64Data: string, filename?: string, bucket?: ImageBucketConfig): UploadPayload {
-  let mimeType = 'image/jpeg';
-  let pureBase64 = base64Data;
-
-  if (base64Data.startsWith('data:')) {
-    const matches = base64Data.match(/^data:([^;]+);base64,(.+)$/);
-    if (matches) {
-      mimeType = matches[1];
-      pureBase64 = matches[2];
-    }
-  }
-
-  const extension = getExtensionForMime(mimeType);
-  const safeFilename = ensureFilenameExtension(filename?.trim() || `image_${Date.now()}`, extension);
-  const objectKey = buildObjectKey(bucket || { pathPrefix: '' } as ImageBucketConfig, safeFilename);
-
-  return {
-    buffer: Buffer.from(pureBase64, 'base64'),
-    extension,
-    filename: safeFilename,
-    mimeType,
-    objectKey,
-  };
-}
-
 function buildUploadPayloadFromBuffer(
   buffer: Buffer,
   mimeType: string,
-  filename?: string,
-  bucket?: ImageBucketConfig
+  filename: string | undefined,
+  bucket: ImageBucketConfig
 ): UploadPayload {
   const normalizedMimeType = mimeType.split(';')[0]?.trim().toLowerCase() || 'application/octet-stream';
   const extension = getExtensionForMime(normalizedMimeType);
   const safeFilename = ensureFilenameExtension(filename?.trim() || `media_${Date.now()}`, extension);
-  const objectKey = buildObjectKey(bucket || { pathPrefix: '' } as ImageBucketConfig, safeFilename);
-
   return {
     buffer,
-    extension,
     filename: safeFilename,
     mimeType: normalizedMimeType,
-    objectKey,
+    objectKey: buildObjectKey(bucket, safeFilename),
   };
 }
 
-export function resolveDefaultImageBucket(): Promise<ImageBucketConfig | null> {
-  return getImageStorageConfig().then((imageStorage) => {
-    const buckets = imageStorage.buckets || [];
-    const enabledBuckets = buckets.filter((bucket) => bucket.enabled);
-    if (enabledBuckets.length === 0) {
-      return null;
-    }
-
-    if (imageStorage.defaultBucketId) {
-      const matched = enabledBuckets.find(
-        (bucket) => bucket.id === imageStorage.defaultBucketId
-      );
-      if (matched) return matched;
-    }
-
-    return enabledBuckets[0] || null;
-  });
+export async function resolveDefaultImageBucket(): Promise<ImageBucketConfig | null> {
+  const { buckets, defaultBucketId } = await getImageStorageConfig();
+  if (!defaultBucketId || defaultBucketId === LOCAL_STORAGE_ID) return null;
+  return buckets.find((bucket) => bucket.enabled && bucket.id === defaultBucketId) || null;
 }
 
 async function uploadToPicuiBucket(
@@ -154,57 +113,29 @@ async function uploadToPicuiBucket(
 
   const data = (await response.json()) as PicUIUploadResponse;
   if (!response.ok || !data.status) {
-    console.error('[ImageBucket] PicUI upload failed:', data.message);
+    console.error('[ImageBucket] PicUI upload failed', response.status);
     return null;
   }
 
   return data.data?.links?.url || null;
 }
 
-function normalizePublicBaseUrl(value?: string): string {
-  return (value || process.env.SANHUB_PUBLIC_BASE_URL || process.env.NEXTAUTH_URL || '')
-    .trim()
-    .replace(/\/$/, '');
+function buildS3CacheUrl(bucket: ImageBucketConfig, objectKey: string): string {
+  const params = new URLSearchParams({ key: objectKey, bucket: bucket.id });
+  return `/cache/s3?${params.toString()}`;
 }
 
-function buildPublicPath(path: string, options?: UploadOptions): string {
-  const publicBaseUrl = normalizePublicBaseUrl(options?.publicBaseUrl);
-  return publicBaseUrl ? `${publicBaseUrl}${path}` : path;
-}
-
-function buildS3CacheUrl(bucket: ImageBucketConfig, objectKey: string, options?: UploadOptions): string {
-  const params = new URLSearchParams();
-  params.set('key', objectKey);
-  params.set('bucket', bucket.id);
-  return buildPublicPath(`/cache/s3?${params.toString()}`, options);
-}
-
-function encodeObjectKey(key: string): string {
-  return key
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-}
-
-function buildDirectS3PublicUrl(bucket: ImageBucketConfig, objectKey: string): string {
-  const encodedKey = encodeObjectKey(objectKey);
-  const publicBaseUrl = bucket.publicBaseUrl?.trim();
-
-  if (publicBaseUrl) {
-    return `${publicBaseUrl.replace(/\/$/, '')}/${encodedKey}`;
-  }
-
-  const baseUrl = bucket.baseUrl.replace(/\/$/, '');
-  return `${baseUrl}/${bucket.bucketName}/${encodedKey}`;
-}
-
-async function uploadToS3Bucket(
+async function putS3Object(
   bucket: ImageBucketConfig,
-  payload: UploadPayload,
-  options?: UploadOptions
-): Promise<string | null> {
-  if (!bucket.baseUrl || !bucket.apiKey || !bucket.secretKey || !bucket.bucketName) {
-    return null;
+  body: Buffer | Readable,
+  length: number,
+  mimeType: string,
+  objectKey: string,
+  signal?: AbortSignal
+): Promise<string> {
+  if (bucket.provider !== 's3-compatible' || !bucket.baseUrl || !bucket.apiKey ||
+      !bucket.secretKey || !bucket.bucketName) {
+    throw new Error('S3 storage is not configured');
   }
 
   const [{ PutObjectCommand }, client] = await Promise.all([
@@ -214,25 +145,67 @@ async function uploadToS3Bucket(
   await client.send(
     new PutObjectCommand({
       Bucket: bucket.bucketName,
-      Key: payload.objectKey,
-      Body: payload.buffer,
-      ContentType: payload.mimeType,
-      CacheControl: 'public, max-age=31536000, immutable',
-    })
+      Key: objectKey,
+      Body: body,
+      ContentLength: length,
+      ContentType: mimeType,
+      CacheControl: 'private, no-cache',
+    }),
+    { abortSignal: signal }
   );
 
-  return options?.preferDirectS3Url
-    ? buildDirectS3PublicUrl(bucket, payload.objectKey)
-    : buildS3CacheUrl(bucket, payload.objectKey, options);
+  return buildS3CacheUrl(bucket, objectKey);
+}
+
+export async function uploadStreamToImageBucket(
+  readable: Readable,
+  length: number,
+  mimeType: string,
+  filename: string
+): Promise<string> {
+  if (!Number.isSafeInteger(length) || length <= 0) {
+    readable.destroy();
+    throw new Error('Invalid upload length');
+  }
+  const controller = new AbortController();
+  let remaining = length;
+  const checked = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      remaining -= chunk.byteLength;
+      if (remaining < 0) return done(new Error('Upload exceeds content length'));
+      done(null, chunk);
+    },
+    flush(done) {
+      done(remaining === 0 ? null : new Error('Incomplete upload'));
+    },
+  });
+
+  // Couple the producer and request so either side failing stops both streams.
+  try {
+    const [, url] = await Promise.all([
+      pipeline(readable, checked),
+      resolveDefaultImageBucket().then((bucket) => {
+        if (!bucket || bucket.provider !== 's3-compatible') throw new Error('No S3 bucket selected');
+        const type = mimeType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+        const key = buildObjectKey(bucket, ensureFilenameExtension(filename, getExtensionForMime(type)));
+        return putS3Object(bucket, checked, length, type, key, controller.signal);
+      }),
+    ]);
+    return url;
+  } catch {
+    controller.abort();
+    readable.destroy();
+    checked.destroy();
+    throw new Error('Failed to upload media stream');
+  }
 }
 
 async function uploadPayloadToBucket(
   bucket: ImageBucketConfig,
-  payload: UploadPayload,
-  options?: UploadOptions
+  payload: UploadPayload
 ): Promise<string | null> {
   if (bucket.provider === 's3-compatible') {
-    return await uploadToS3Bucket(bucket, payload, options);
+    return putS3Object(bucket, payload.buffer, payload.buffer.length, payload.mimeType, payload.objectKey);
   }
 
   if (!payload.mimeType.startsWith('image/')) {
@@ -245,20 +218,24 @@ async function uploadPayloadToBucket(
 export async function uploadToImageBucket(
   base64Data: string,
   filename?: string,
-  options?: UploadOptions
+  _options?: UploadOptions
 ): Promise<string | null> {
   const bucket = await resolveDefaultImageBucket();
-  if (!bucket) {
-    console.log('[ImageBucket] No enabled bucket configured, skip upload');
-    return null;
-  }
+  if (!bucket) return null;
 
-  const payload = parseUploadPayload(base64Data, filename, bucket);
+  const header = /^data:([^;,]+);base64,/i.exec(base64Data);
+  if (base64Data.startsWith('data:') && !header) return null;
+  const mimeType = header?.[1] || 'image/jpeg';
+  const buffer = Buffer.from(base64Data.slice(header?.[0].length ?? 0), 'base64');
+  return putBuffer(bucket, buffer, mimeType, filename);
+}
 
+async function putBuffer(bucket: ImageBucketConfig, buffer: Buffer, mimeType: string, filename?: string) {
+  if (!buffer.length) return null;
   try {
-    return await uploadPayloadToBucket(bucket, payload, options);
-  } catch (error) {
-    console.error('[ImageBucket] Upload failed:', error);
+    return await uploadPayloadToBucket(bucket, buildUploadPayloadFromBuffer(buffer, mimeType, filename, bucket));
+  } catch {
+    console.error('[ImageBucket] Upload failed');
     return null;
   }
 }
@@ -267,22 +244,10 @@ export async function uploadBufferToImageBucket(
   buffer: Buffer,
   mimeType: string,
   filename?: string,
-  options?: UploadOptions
+  _options?: UploadOptions
 ): Promise<string | null> {
   const bucket = await resolveDefaultImageBucket();
-  if (!bucket) {
-    console.log('[ImageBucket] No enabled bucket configured, skip upload');
-    return null;
-  }
-
-  const payload = buildUploadPayloadFromBuffer(buffer, mimeType, filename, bucket);
-
-  try {
-    return await uploadPayloadToBucket(bucket, payload, options);
-  } catch (error) {
-    console.error('[ImageBucket] Upload failed:', error);
-    return null;
-  }
+  return bucket ? putBuffer(bucket, buffer, mimeType, filename) : null;
 }
 
 export async function uploadToPicUI(

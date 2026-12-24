@@ -64,8 +64,9 @@ export async function serviceContent(request: NextRequest, id: string, video: bo
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
   }
-  if (/^https?:\/\//i.test(url)) {
-    return new Response(null, { status: 302, headers: { Location: url, 'Cache-Control': 'no-store' } });
+  if (/^https?:\/\//i.test(url) || url.startsWith('/cache/s3?')) {
+    const { streamProtectedMedia } = await import('./protected-media');
+    return streamProtectedMedia(request, url, id, video, true);
   }
   const parsed = parseDataUrl(url);
   if (!parsed || !parsed.mimeType.startsWith(video ? 'video/' : 'image/')) {

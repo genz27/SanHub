@@ -5,7 +5,7 @@ import {
   generationMediaCacheKey,
   generationStatusCacheKey,
 } from './generation-cache';
-import { mapGenerationListRow } from './generation-row';
+import { generationField, generationMetadataColumns, mapGenerationListRow } from './generation-row';
 import { ensureDatabase } from './ready';
 import { CacheTTL, withCache } from '../cache';
 
@@ -72,13 +72,13 @@ async function readGenerationMedia(id: string): Promise<GenerationMediaRecord | 
        id, user_id, type, result_url,
        CASE
          WHEN type <> 'sora-video' THEN NULL
-         ELSE JSON_UNQUOTE(JSON_EXTRACT(params, '$.videoId'))
+         ELSE ${generationField('videoId')}
        END AS param_video_id,
        CASE
          WHEN type <> 'sora-video' THEN NULL
-         ELSE JSON_UNQUOTE(JSON_EXTRACT(params, '$.videoChannelId'))
+         ELSE ${generationField('videoChannelId')}
        END AS param_video_channel_id,
-       JSON_EXTRACT(params, '$.referenceImages') AS param_reference_images
+       ${generationField('referenceImages')} AS param_reference_images
      FROM generations WHERE id = ?`,
     [id]
   );
@@ -122,19 +122,13 @@ export async function getGenerationStatus(id: string): Promise<Generation | null
            CASE
              WHEN status <> 'completed' THEN NULL
              WHEN result_url IS NULL OR result_url = '' THEN NULL
-             WHEN LEFT(result_url, 8) = 'https://' OR LEFT(result_url, 7) = 'http://' THEN result_url
+             WHEN LEFT(result_url, 5) = 'file:' THEN 'local'
              ELSE ''
            END AS result_url,
            CASE
-             WHEN status IN ('pending', 'processing') THEN JSON_EXTRACT(params, '$.progress')
+             WHEN status IN ('pending', 'processing') THEN ${generationField('progress')}
            END AS param_progress,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.modelId')) AS param_model_id,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.model')) AS param_model,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.modelName')) AS param_model_name,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.kind')) AS param_kind,
-           JSON_UNQUOTE(JSON_EXTRACT(params, '$.sourceGenerationId')) AS param_source_generation_id,
-           JSON_EXTRACT(params, '$.imageCount') AS param_image_count,
-           JSON_EXTRACT(params, '$.referenceImages') AS param_reference_images
+           ${generationMetadataColumns()}
          FROM generations WHERE id = ?`,
         [id]
       );

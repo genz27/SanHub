@@ -1,4 +1,5 @@
 import { modelBase, supportsProvider } from '../media-providers';
+import { withImageCapabilities } from '../image-capabilities';
 import type {
   ChannelType,
   SafeImageModel,
@@ -53,7 +54,7 @@ export async function getSafeImageModels(enabledOnly = false): Promise<SafeImage
         } catch {
           return false;
         }
-      }).map((row) => ({
+      }).map(row => withImageCapabilities(row.channel_type, row.api_model, {
         id: row.id,
         channelId: row.channel_id || '',
         channelType: row.channel_type as ChannelType,

@@ -40,9 +40,12 @@ export function normalizePixelSize(size?: string): string | undefined {
   if (!size) return undefined;
   const normalized = normalizeFullWidthDigits(size)
     .trim()
-    .replace(/[×Ｘｘ]/g, 'x')
+    .replace(/[×ＸｘX]/g, 'x')
     .replace(/\s+/g, '');
-  return PIXEL_SIZE_PATTERN.test(normalized) ? normalized : undefined;
+  if (!PIXEL_SIZE_PATTERN.test(normalized)) return;
+  const [width, height] = normalized.split('x').map(Number);
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0)) return;
+  return width + 'x' + height;
 }
 
 export function normalizeAspectRatio(aspectRatio?: string): string | undefined {
@@ -51,9 +54,10 @@ export function normalizeAspectRatio(aspectRatio?: string): string | undefined {
     .trim()
     .replace(/[：]/g, ':')
     .replace(/\s+/g, '');
+  if (['19.5:9', '9:19.5', 'auto'].includes(normalized)) return normalized;
   if (!ASPECT_RATIO_PATTERN.test(normalized)) return undefined;
   const [width, height] = normalized.split(':').map(Number);
-  if (!width || !height) return undefined;
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0)) return;
   const exact = `${width}:${height}`;
   if (ASPECT_RATIO_ALIASES[exact]) return ASPECT_RATIO_ALIASES[exact];
   if (CANONICAL_ASPECT_RATIOS.has(exact)) return exact;

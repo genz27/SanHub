@@ -52,7 +52,8 @@ artifacts
 .tmp
 .lh
 mobileUI
-scripts
+scripts/*
+!scripts/migrate-postgres.cjs
 
 # Data (keep prompts templates)
 data/*.db
