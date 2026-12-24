@@ -16,7 +16,7 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div className="min-h-screen relative overflow-hidden">
+    <div className="min-h-dvh relative overflow-hidden">
       <AuthSessionProvider session={session}>
         <DashboardShell user={session.user}>{children}</DashboardShell>
       </AuthSessionProvider>

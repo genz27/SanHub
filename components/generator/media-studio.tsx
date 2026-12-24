@@ -112,7 +112,7 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
 
   return (
     <div className="create-workspace mx-auto flex max-w-7xl flex-col">
-      <div className="relative order-1 flex-[1_0_180px] overflow-hidden sm:flex-[1_0_244px]">
+      <div className="relative order-1 flex-[1_0_144px] overflow-hidden min-[361px]:flex-[1_0_180px] sm:flex-[1_0_244px]">
         <div className="absolute inset-0">
           {error && <button className="absolute inset-x-2 top-2 z-10 rounded-lg bg-card p-3 text-sm" onClick={() => void refresh()}>加载结果失败，点击重试</button>}
           {loading ? <div className="surface p-6 text-sm text-muted-foreground">正在加载作品…</div>

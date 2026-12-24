@@ -60,7 +60,7 @@ export function Header({ user }: HeaderProps) {
         </div>
       </header>
 
-      <div className="lg:hidden fixed bottom-[calc(12px+env(safe-area-inset-bottom))] left-0 right-0 z-40 px-4 flex justify-center">
+      <div className="order-last flex shrink-0 justify-center px-4 pt-1 pb-[calc(12px+env(safe-area-inset-bottom))] lg:hidden">
         <nav className="w-full max-w-sm bg-card border border-border shadow-lg rounded-2xl px-2 py-1.5 flex justify-around items-center">
           {mobileNavItems.map((item) => {
             const isCreateEntry = item.href === '/create';
