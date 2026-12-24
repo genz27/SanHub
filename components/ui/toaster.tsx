@@ -5,6 +5,7 @@ import * as ToastPrimitives from '@radix-ui/react-toast';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isNetworkMessage } from '@/lib/client-network';
 
 const ToastProvider = ToastPrimitives.Provider;
 
@@ -211,6 +212,12 @@ function dispatch(action: Action) {
 function toast({
   ...props
 }: Omit<ToasterToast, 'id'>) {
+  if (isNetworkMessage(props.title) || isNetworkMessage(props.description)) {
+    const message = '连接暂时中断，请检查网络并确认操作结果';
+    if (isNetworkMessage(props.title)) props.title = message;
+    if (isNetworkMessage(props.description)) props.description = message;
+    props.variant = 'default';
+  }
   const id = genId();
 
   const update = (props: ToasterToast) =>

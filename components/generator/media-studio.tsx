@@ -38,28 +38,38 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
   const hasInitial = useRef(!!initial);
   const version = useRef(0);
   const disposed = useRef(false);
+  const reading = useRef<AbortController>();
   const { update } = useSession();
   const active = useMemo(() => tasks.filter(t => t.status === 'pending' || t.status === 'processing'), [tasks]);
   const refresh = useCallback(async () => {
     const current = ++version.current;
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     try {
-      const feed = await fetchGenerationFeed(36, 'all', 200);
+      const feed = await fetchGenerationFeed(36, 'all', 200, { signal: controller.signal });
       if (disposed.current || current !== version.current) return;
       const failures = feed.generations.filter(g => g.status === 'failed').map(buildTaskFromGeneration);
       setTasks([...feed.pending, ...rejectDismissedFailedTasks(failures)]);
       setCompleted(feed.generations.filter(g => g.status === 'completed'));
       setError(false);
     } catch {
-      if (current === version.current) setError(true);
+      if (!disposed.current && current === version.current) setError(true);
     } finally {
-      if (current === version.current) setLoading(false);
+      if (reading.current === controller) reading.current = undefined;
+      if (!disposed.current && current === version.current) setLoading(false);
     }
   }, [rejectDismissedFailedTasks]);
   useEffect(() => {
     disposed.current = false;
     let cancelled = false;
     if (!hasInitial.current) queueMicrotask(() => { if (!cancelled) void refresh(); });
-    return () => { cancelled = true; disposed.current = true; };
+    return () => { cancelled = true; disposed.current = true; reading.current?.abort(); };
+  }, [refresh]);
+  useEffect(() => {
+    const retry = () => void refresh();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
   }, [refresh]);
   useActiveMedia('all', active, pending => {
     setTasks(current => [...pending, ...current.filter(t => t.status === 'failed')]);
@@ -139,8 +149,9 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
         onClearReference={source => updateDraft(kind, source ? { [source]: null } : { image: null, video: null })}
         onSubmit={task => {
           version.current++;
+          reading.current?.abort();
           setLoading(false);
-          setTasks(current => [task, ...current]);
+          setTasks(current => [task, ...current.filter(item => item.id !== task.id)]);
         }} />
     </div>
   );

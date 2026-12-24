@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { readApiJson } from '@/lib/client-network';
 import dynamic from 'next/dynamic';
 import { useSession } from 'next-auth/react';
 import {
@@ -172,11 +173,9 @@ export default function HistoryPage() {
         params.set('pendingKind', 'all');
         params.set('pendingLimit', '50');
       }
-      const res = await fetch(`/api/user/history?${params.toString()}`, {
-        cache: 'no-store', signal: controller.signal,
-      });
-      if (!res.ok) throw new Error('Failed to fetch history');
-      const data = await res.json();
+      const data = await readApiJson<{ data?: Generation[]; pending?: Task[]; hasMore?: boolean }>(
+        '/api/user/history?' + params.toString(), { signal: controller.signal }
+      );
       if (controller.signal.aborted) return;
       setFailed(false);
       setPage(pageNum);
@@ -297,6 +296,13 @@ export default function HistoryPage() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [loadHistory, session?.user?.id]);
+
+  useEffect(() => {
+    if (!failed) return;
+    const retry = () => void loadHistory(1, false, true, undefined, true);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [failed, loadHistory]);
 
   const downloadFile = async (url: string, id: string, type: string) => {
     if (!url) {
@@ -619,7 +625,7 @@ export default function HistoryPage() {
         <div className="app-panel flex-1 min-h-0 overflow-hidden flex flex-col">
           <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
             {failed && !loading && <button className="app-secondary mb-3" onClick={() => void loadHistory(1, false, true, undefined, true)}>获取记录失败，点击重试</button>}
-            {loading ? (
+            {loading && !searchedGenerations.length && !filteredTasks.length ? (
               <div className="space-y-3">
                 {Array.from({ length: 4 }).map((_, i) => (
                   <div key={i} className="w-full flex gap-4 p-4 bg-card/20 border border-border/50 rounded-2xl animate-pulse">
