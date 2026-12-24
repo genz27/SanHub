@@ -12,7 +12,9 @@ env:
 
 jobs:
   build-and-push:
-    runs-on: [self-hosted, cursor]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -20,6 +22,20 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify release checkout
+        run: |
+          set -euo pipefail
+          git rev-parse --show-toplevel
+          git status --short --branch
+          git rev-parse HEAD origin/main
+          test "$(git branch --show-current)" = main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -41,18 +57,16 @@ jobs:
             type=sha,prefix=,format=short
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=local,src=/tmp/.buildx-cache
-          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
           platforms: linux/amd64
 
-      - name: Rotate local build cache
-        if: always()
-        run: |
-          rm -rf /tmp/.buildx-cache
-          if [ -d /tmp/.buildx-cache-new ]; then mv /tmp/.buildx-cache-new /tmp/.buildx-cache; fi
+      - name: Record release identity
+        run: echo "$GITHUB_SHA ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
