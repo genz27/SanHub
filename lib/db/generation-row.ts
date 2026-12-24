@@ -3,14 +3,14 @@ import { clientGenerationReferenceUrls, parseStoredReferenceImages } from '@/lib
 import { isPostgres } from '../db-adapter';
 
 type GenerationField = 'aspectRatio' | 'modelId' | 'model' | 'modelName' | 'kind' | 'sourceGenerationId' |
-  'imageCount' | 'referenceImages' | 'videoId' | 'videoChannelId' | 'progress';
+  'sourceVideoGenerationId' | 'imageCount' | 'videoCount' | 'referenceImages' | 'videoId' | 'videoChannelId' | 'progress';
 type ParamsColumn = 'params' | 'g.params';
 
 // Only project the fields used by this endpoint. params can include private provider URLs.
 export function generationField(key: GenerationField, column: ParamsColumn = 'params') {
   if (isPostgres()) return `(NULLIF(${column}, '')::json ->> '${key}')`;
   const expression = `JSON_EXTRACT(${column}, '$.${key}')`;
-  return key === 'imageCount' || key === 'progress' || key === 'referenceImages'
+  return key === 'imageCount' || key === 'videoCount' || key === 'progress' || key === 'referenceImages'
     ? expression : `JSON_UNQUOTE(${expression})`;
 }
 
@@ -22,6 +22,8 @@ export function generationMetadataColumns(column: ParamsColumn = 'params') {
     ${generationField('modelName', column)} AS param_model_name,
     ${generationField('kind', column)} AS param_kind,
     ${generationField('sourceGenerationId', column)} AS param_source_generation_id,
+    ${generationField('sourceVideoGenerationId', column)} AS param_source_video_generation_id,
+    ${generationField('videoCount', column)} AS param_video_count,
     ${generationField('imageCount', column)} AS param_image_count,
     ${generationField('referenceImages', column)} AS param_reference_images`;
 }
@@ -76,6 +78,8 @@ export function mapGenerationListRow(row: any, userId?: string): Generation {
         ? row.param_kind
         : undefined,
       sourceGenerationId: row.param_source_generation_id || undefined,
+      sourceVideoGenerationId: row.param_source_video_generation_id || undefined,
+      ...(Number(row.param_video_count) > 0 ? { videoCount: Number(row.param_video_count) } : {}),
       videoId: row.param_video_id || undefined,
       ...(imageCount > 0 ? { imageCount } : {}),
       ...(referenceImages.length > 0 ? { referenceImages } : {}),

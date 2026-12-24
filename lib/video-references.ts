@@ -65,7 +65,7 @@ export function videoReferenceLimits(provider: string, model = '', duration = '8
     maxBytes: MAX_VIDEO_INPUT_BYTES, mov: false, edit: false, fps: 0, sizes: [] as string[],
   };
   if (muse(provider, model)) {
-    return { ...limit, images: 20, videos: 5, minSeconds: 4, maxSeconds: 30, maxTotalSeconds: 30,
+    return { ...limit, images: 20, videos: 5, maxVideoBytes: 50 * 1024 * 1024, minSeconds: 4, maxSeconds: 30, maxTotalSeconds: 30,
       mov: true, fps: 24, sizes: Object.values(MUSE_VIDEO_SIZES) };
   }
   if (omni(provider, model)) {
@@ -81,7 +81,7 @@ export function videoReferenceLimits(provider: string, model = '', duration = '8
   return limit;
 }
 
-export type VideoLimits = Omit<ReturnType<typeof videoReferenceLimits>, 'sizes'> & { sizes?: string[] };
+export type VideoLimits = Omit<ReturnType<typeof videoReferenceLimits>, 'sizes'> & { sizes?: string[]; maxVideoBytes?: number };
 
 export function videoSizeError(limits: VideoLimits, width: number, height: number) {
   if (limits.sizes?.length && !limits.sizes.includes(width + 'x' + height)) {
@@ -94,9 +94,13 @@ export function videoPromptError(provider: string, model: string, prompt: string
   if (prompt.length > 64_000 || (prompt.length > 32_000 && Array.from(prompt).length > 32_000)) {
     return 'Meta 提示词最多 32,000 个字符';
   }
-  const pattern = /@(Image|Video|Audio)(\d+)(?![A-Za-z0-9_])/g;
+  const pattern = /@(Image|Video|Audio)(\d+)(?![A-Za-z0-9_])/gi;
   let tag: RegExpExecArray | null;
   while ((tag = pattern.exec(prompt))) {
+    const kind = tag[1][0].toUpperCase() + tag[1].slice(1).toLowerCase();
+    if (tag[1] !== kind || tag[2].startsWith('0')) {
+      return '请按素材编号引用，区分大小写，例如 @Image1、@Video1';
+    }
     const count = tag[1] === 'Image' ? images : tag[1] === 'Video' ? videos : 0;
     if (!Number(tag[2]) || Number(tag[2]) > count) return '提示词引用了未上传的素材 ' + tag[0].slice(0, 32);
   }

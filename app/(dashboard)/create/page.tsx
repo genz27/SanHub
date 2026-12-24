@@ -5,6 +5,7 @@ import { getSafeImageModels } from '@/lib/db/image-catalog';
 import { getSafeVideoModels } from '@/lib/db/video-catalog';
 import { getPendingGenerations, getUserGenerations } from '@/lib/db/generation-list-reads';
 import { buildTaskFromGeneration } from '@/lib/generation-state';
+import { imageVideoLimits } from '@/lib/image-capabilities';
 import { MediaStudio } from '@/components/generator/media-studio';
 
 async function initialFeed(userId: string) {
@@ -40,6 +41,7 @@ export default async function CreatePage() {
       resolutions: m.resolutions, allowEmpty: m.allowEmptyPrompt,
       qualityOptions: m.features.qualityOptions, multiple: m.features.multipleImages,
       cost: m.costPerGeneration, reference: m.features.imageToImage,
+      videoReference: !!imageVideoLimits(m.channelType, m.apiModel)?.videos,
       required: m.requiresReferenceImage || !m.features.textToImage,
     })), ...videos.map(m => ({
       kind: 'video' as const,
@@ -48,7 +50,7 @@ export default async function CreatePage() {
       ratios: m.aspectRatios, durations: m.durations,
       defaultRatio: m.aspectRatios.find(item => item.value === m.defaultAspectRatio)?.value ?? m.aspectRatios[0]?.value,
       defaultDuration: m.durations.find(item => item.value === m.defaultDuration)?.value ?? m.durations[0]?.value,
-      reference: m.features.imageToVideo,
+      reference: m.features.imageToVideo, videoReference: m.features.videoToVideo,
       required: !m.features.textToVideo,
     }))]}
   />;

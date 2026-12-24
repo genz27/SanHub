@@ -1,13 +1,13 @@
 import type { NextRequest } from 'next/server';
 import { getVideoModelWithChannel } from '@/lib/db/video-catalog-runtime';
 import { admitGeneration, validRequestId } from '@/lib/db/generation-client-request';
-import { MAX_REFERENCE_BYTES, validReference } from '@/lib/media-input';
 import { assertPromptsAllowed } from '@/lib/prompt-blocklist';
 import { resolveVideoOptions } from '@/lib/sora';
-import { boundedVideoBody, validateVideoImages, videoReferenceDigest } from '@/lib/video-upload';
+import { boundedVideoBody, videoReferenceDigest } from '@/lib/video-upload';
+import { serviceVideoReferences } from '@/lib/v1-video-references';
 import { MUSE_VIDEO_SIZES, videoRatio } from '@/lib/video-references';
 import { runVideo } from '@/lib/video-task';
-import { buildErrorResponse, parseDataUrl } from '@/lib/v1';
+import { buildErrorResponse } from '@/lib/v1';
 import { requireApiKey, SERVICE_OWNER, serviceModels, videoStatus } from '@/lib/v1-media';
 
 export const dynamic = 'force-dynamic';
@@ -23,8 +23,13 @@ export async function POST(request: NextRequest) {
     const input = boundedVideoBody(request);
     if (request.headers.get('content-type')?.includes('multipart/form-data')) {
       const form = await input.formData();
-      if (form.getAll('input_reference').length > 1) return buildErrorResponse('Expected a single input_reference', 400);
       body = Object.fromEntries(form);
+      let fields = 0;
+      form.forEach(() => { fields++; });
+      if (fields !== Object.keys(body).length) return buildErrorResponse('Duplicate video parameter', 400);
+      for (const key of ['reference_images', 'reference_videos']) {
+        if (typeof body[key] === 'string') body[key] = JSON.parse(body[key]);
+      }
     } else {
       body = await input.json();
     }
@@ -40,44 +45,51 @@ export async function POST(request: NextRequest) {
   const config = selected && await getVideoModelWithChannel(selected.id);
   if (!config) return buildErrorResponse('Unknown video model', 400);
   const { model } = config;
+  const allowed = ['model', 'prompt', 'seconds', 'size', 'input_reference'];
+  if (config.channel.type === 'meta') allowed.push('reference_images', 'reference_videos', 'duration', 'ratio', 'resolution');
+  if (Object.keys(body).some(key => !allowed.includes(key))) return buildErrorResponse('Unsupported video parameter', 400);
+  if (('duration' in body && 'seconds' in body) || ('ratio' in body && 'size' in body)) {
+    return buildErrorResponse('Conflicting video parameters', 400);
+  }
+  if ('resolution' in body && body.resolution !== '720p') return buildErrorResponse('Invalid resolution', 400);
   const size = body.size;
   const sizes = config.channel.type === 'meta' ? MUSE_VIDEO_SIZES : { '16:9': '1280x720', '9:16': '720x1280' };
-  const ratio = Object.entries(sizes).find(([, pixels]) => pixels === size)?.[0];
-  if (size != null && !ratio) return buildErrorResponse('Invalid size', 400);
-  const aspectRatio = size ? model.aspectRatios.find(a => videoRatio(a.value) === ratio)?.value
+  const ratio = 'ratio' in body ? body.ratio : Object.entries(sizes).find(([, pixels]) => pixels === size)?.[0];
+  if (('size' in body || 'ratio' in body) && !Object.keys(sizes).includes(ratio)) {
+    return buildErrorResponse('Invalid size or ratio', 400);
+  }
+  const aspectRatio = ratio ? model.aspectRatios.find(a => videoRatio(a.value) === ratio)?.value
     : model.defaultAspectRatio;
   if (!aspectRatio) return buildErrorResponse('Unsupported aspect ratio', 400);
-  if (body.seconds != null && (!['string', 'number'].includes(typeof body.seconds) || !/^[1-9]\d*$/.test(String(body.seconds)))) {
+  const seconds = 'duration' in body ? body.duration : body.seconds;
+  if (seconds !== undefined && (!['string', 'number'].includes(typeof seconds) || !/^[1-9]\d*$/.test(String(seconds)))) {
     return buildErrorResponse('Invalid seconds', 400);
   }
-  const duration = body.seconds == null ? model.defaultDuration
-    : model.durations.find(item => parseInt(item.value, 10) === Number(body.seconds))?.value;
+  const duration = seconds === undefined ? model.defaultDuration
+    : model.durations.find(item => parseInt(item.value, 10) === Number(seconds))?.value;
   if (!duration) return buildErrorResponse('Unsupported seconds', 400);
-  const files = [];
+  let references;
   let options;
   try {
     await assertPromptsAllowed([prompt]);
-    const reference = body.input_reference;
-    if (reference != null) {
-      const image = typeof reference === 'string' ? parseDataUrl(reference)
-        : reference instanceof Blob && reference.size <= MAX_REFERENCE_BYTES
-          ? { mimeType: reference.type, data: Buffer.from(await reference.arrayBuffer()).toString('base64') } : null;
-      if (!validReference(image)) return buildErrorResponse('Invalid input_reference', 400);
-      files.push(image);
-    }
-    if (!(files.length ? model.features.imageToVideo : model.features.textToVideo)) {
+    references = await serviceVideoReferences(body, config.channel.type, model.apiModel, duration);
+    const { files, referenceVideos } = references;
+    if ((files.length && !model.features.imageToVideo) || (referenceVideos.length && !model.features.videoToVideo) ||
+        (!files.length && !referenceVideos.length && !model.features.textToVideo)) {
       return buildErrorResponse('Unsupported video mode', 400);
     }
-    validateVideoImages(config.channel.type, files);
     options = resolveVideoOptions(config, {
-      prompt, files, duration, aspectRatio, resolution: size && config.channel.type === 'xai' ? '720p' : undefined,
+      prompt, files, referenceVideos, duration, aspectRatio,
+      resolution: size && config.channel.type === 'xai' ? '720p' : body.resolution,
     });
   } catch (error) {
     return buildErrorResponse((error as Error).message, 400);
   }
+  const { files, referenceVideos } = references;
   const params = {
     modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length,
-    referenceDigest: videoReferenceDigest(files), aspectRatio: options.inheritRatio ? undefined : aspectRatio,
+    videoCount: referenceVideos.length || undefined, referenceDigest: videoReferenceDigest([...files, ...referenceVideos]),
+    aspectRatio: options.inheritRatio ? undefined : aspectRatio,
     resolution: options.resolution, duration, clientRequestId,
   };
   try {
@@ -85,7 +97,7 @@ export async function POST(request: NextRequest) {
       userId: SERVICE_OWNER, type: 'sora-video', prompt, params, resultUrl: '', cost: 0, status: 'pending',
     }, false);
     if (created) {
-      void runVideo(generation, { ...params, prompt, files }, config, request.nextUrl.origin)
+      void runVideo(generation, { ...params, prompt, files, referenceVideos }, config, request.nextUrl.origin)
         .catch(error => console.error('Video settlement failed', generation.id, error));
     }
     return Response.json(videoStatus(generation), { status: created ? 201 : 200 });

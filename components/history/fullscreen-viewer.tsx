@@ -12,6 +12,7 @@ import { formatDate } from '@/lib/utils';
 import type { Generation } from '@/types';
 import { displayPromptTitle } from '@/lib/region-edit-document';
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
+import { HistoryReferenceLink, ReferenceCounts } from './reuse-reference';
 
 export type HistoryMediaBadge = {
   label: string;
@@ -186,7 +187,7 @@ export function FullscreenViewer({
       </div>
 
       <div
-        className={`shrink-0 w-full transition-all duration-300 ${
+        className={`shrink-0 max-h-[45dvh] w-full overflow-y-auto overscroll-contain transition-all duration-300 ${
           isFullscreen
             ? showPanel
               ? 'translate-y-0 opacity-100'
@@ -199,9 +200,6 @@ export function FullscreenViewer({
           <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
               <CollapsibleText text={gen.prompt || '无提示词'} collapsedLines={2} />
-              <div className="mt-3 max-w-xl">
-                <GenerationReferenceImages generation={gen} />
-              </div>
               <div className="flex flex-wrap items-center gap-2 mt-2">
                 <span className="text-foreground/40 text-xs">{formatDate(gen.createdAt)}</span>
                 <span className="text-foreground/30">·</span>
@@ -210,6 +208,7 @@ export function FullscreenViewer({
                 <span className="px-2 py-0.5 bg-card/70 text-foreground/60 text-xs rounded">
                   {badge.label}
                 </span>
+                <ReferenceCounts generation={gen} />
                 {gen.resultUrl && (
                   <button
                     onClick={() => { navigator.clipboard.writeText(gen.resultUrl); toast({ title: '已复制 URL' }); }}
@@ -220,8 +219,12 @@ export function FullscreenViewer({
                   </button>
                 )}
               </div>
+              <div className="mt-3 max-w-xl">
+                <GenerationReferenceImages generation={gen} />
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2 shrink-0 w-full md:w-auto">
+            <div className="order-first flex flex-wrap gap-2 shrink-0 w-full md:order-last md:w-auto">
+              <HistoryReferenceLink generation={gen} />
               <button
                 onClick={() => onDownload(gen.resultUrl, gen.id, gen.type)}
                 className="flex items-center justify-center gap-2 px-5 py-2 bg-foreground text-background rounded-xl hover:opacity-90 transition-colors text-sm font-medium"

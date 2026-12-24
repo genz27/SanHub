@@ -95,6 +95,7 @@ export interface GenerationParams {
   modelName?: string;
   kind?: 'region-edit' | 'extract-prompt';
   sourceGenerationId?: string;
+  sourceVideoGenerationId?: string;
   aspectRatio?: string;
   duration?: string;
   resolution?: string;

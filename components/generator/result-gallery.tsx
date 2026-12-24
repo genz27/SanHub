@@ -79,10 +79,6 @@ function openAssetInNewTab(url: string) {
 }
 
 const isVideoGeneration = (gen: Generation) => gen.type.includes('video');
-const isReusableGeneration = (
-  gen: Generation,
-  onReuseGeneration?: ResultGalleryProps['onReuseGeneration']
-) => !isVideoGeneration(gen) && typeof onReuseGeneration === 'function';
 
 interface GenerationResultCardProps {
   generation: Generation;
@@ -167,7 +163,6 @@ const GenerationResultCard = memo(function GenerationResultCard({
       ref={cardRef}
       className="result-tile group relative cursor-pointer overflow-hidden rounded-lg border border-white/10 bg-white/[.025] transition-colors hover:border-white/50"
       style={{ ...CARD_CONTAIN_STYLE, aspectRatio: ratio }}
-      onClick={handleClick}
       onMouseEnter={isVideo ? handleMouseEnter : undefined}
       onMouseLeave={isVideo ? handleMouseLeave : undefined}
     >
@@ -184,8 +179,14 @@ const GenerationResultCard = memo(function GenerationResultCard({
           <Maximize2 className="w-5 h-5 text-foreground/90" />
         </div>
       </div>}
+      <button
+        type="button"
+        onClick={handleClick}
+        aria-label={`预览${isVideo ? '视频' : '图片'} ${index + 1}`}
+        className="absolute inset-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/80"
+      />
       <div
-        className="absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-all duration-300 transform -translate-y-1 group-hover:translate-y-0"
+        className="absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-all duration-300"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-1.5">
@@ -258,7 +259,6 @@ export function ResultGallery({
 }: ResultGalleryProps) {
   const [selected, setSelected] = useState<Generation | null>(null);
   const [selectedFailedTask, setSelectedFailedTask] = useState<Task | null>(null);
-  const canReuse = (gen: Generation) => isReusableGeneration(gen, onReuseGeneration);
   const isTaskVideo = (task: Task) => task.type?.includes('video') || task.model?.includes('video');
   const handleSelectGeneration = useCallback((generation: Generation) => {
     setSelected(generation);
@@ -487,7 +487,6 @@ export function ResultGallery({
           selected={selected}
           selectedFailedTask={selectedFailedTask}
           busyGenerationId={busyGenerationId}
-          canReuse={Boolean(selected && canReuse(selected))}
           onCloseSelected={() => setSelected(null)}
           onCloseFailed={() => setSelectedFailedTask(null)}
           onReuseGeneration={onReuseGeneration ? handleReuseGeneration : undefined}

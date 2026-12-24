@@ -1,5 +1,5 @@
 import { readVideo, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
-import { editTier, formatUploadLimit, referenceError, videoReferenceLimits } from '@/lib/video-references';
+import { editTier, formatUploadLimit, referenceError, videoReferenceLimits, type VideoLimits } from '@/lib/video-references';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -11,6 +11,7 @@ import { getRateLimitConfig } from '@/lib/db/system-config-rate-limit';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { assertPromptsAllowed, isPromptBlockedError } from '@/lib/prompt-blocklist';
 import { resolveVideoOptions } from '@/lib/sora';
+import { addStoredReferences, referenceSources } from '@/lib/reference-video';
 
 export const maxDuration = 900;
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,10 @@ export async function POST(request: NextRequest) {
     if (!rate.allowed) {
       return NextResponse.json({ error: 'Too many requests' }, { status: 429, headers: rate.headers });
     }
-    const upload = await videoSubmission(request).catch(() => null);
+    const upload = await videoSubmission(request).catch(error => {
+      if (error instanceof VideoInputError) throw error;
+      return null;
+    });
     if (!upload) return NextResponse.json({ error: 'Invalid video upload or request body' }, { status: 400 });
     const { data: body, videos } = upload;
     if (!body || typeof body.modelId !== 'string' || typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -39,35 +43,32 @@ export async function POST(request: NextRequest) {
     const [config] = await Promise.all([getVideoModelWithChannel(body.modelId), assertPromptsAllowed([prompt])]);
     if (!config) return NextResponse.json({ error: 'Unknown video model' }, { status: 404 });
     const { model } = config;
-    const limits = videoReferenceLimits(config.channel.type, model.apiModel, body.duration || model.defaultDuration);
+    const limits: VideoLimits = videoReferenceLimits(config.channel.type, model.apiModel, body.duration || model.defaultDuration);
+    if (body.images !== undefined || body.referenceImages !== undefined) {
+      return NextResponse.json({ error: '请使用 files 或 referenceImageUrl 提交参考图' }, { status: 400 });
+    }
     const files = body.files ?? [];
-    const imageCount = Array.isArray(files) ? files.length + Number(!!body.referenceImageUrl) : 0;
-    if (!Array.isArray(files) || imageCount > limits.images || !files.every(validReference) ||
-        (body.referenceImageUrl && typeof body.referenceImageUrl !== 'string') || !validRequestId(body.clientRequestId)) {
+    const sources = referenceSources(body, Array.isArray(files) ? files.length : 0, videos.length);
+    const { imageCount, videoCount, sourceGenerationId, sourceVideoGenerationId } = sources;
+    if (!Array.isArray(files) || imageCount > limits.images || !files.every(validReference) || !validRequestId(body.clientRequestId)) {
       return NextResponse.json({ error: 'Invalid reference image' }, { status: 400 });
     }
-    if (videos.length > limits.videos || (videos.length && !model.features.videoToVideo) ||
+    if (videoCount > limits.videos || (videoCount && !model.features.videoToVideo) ||
         (imageCount && !model.features.imageToVideo) ||
-        (!imageCount && !videos.length && !model.features.textToVideo) || (limits.edit && imageCount && videos.length)) {
+        (!imageCount && !videoCount && !model.features.textToVideo) || (limits.edit && imageCount && videoCount)) {
       return NextResponse.json({ error: 'Unsupported video mode' }, { status: 400 });
     }
     const origin = request.nextUrl.origin;
-    if (body.referenceImageUrl) {
-      const { fetchReferenceImage } = await import('@/lib/reference-image');
-      const reference = await fetchReferenceImage(body.referenceImageUrl, {
-        origin, userId: session.user.id, userRole: session.user.role, maxBytes: MAX_REFERENCE_BYTES,
-      }).catch(() => null);
-      if (!reference) return NextResponse.json({ error: 'Reference image is unavailable' }, { status: 400 });
-      const image = { mimeType: reference.mimeType, data: reference.dataUrl };
-      if (!validReference(image)) return NextResponse.json({ error: 'Invalid reference image' }, { status: 400 });
-      files.push(image);
-    }
-    const bytes = files.reduce((sum: number, file: { data: string }) =>
+    let bytes = files.reduce((sum: number, file: { data: string }) =>
       sum + Buffer.byteLength(file.data.slice(file.data.indexOf(',') + 1), 'base64'), 0) +
       videos.reduce((sum, video) => sum + video.size, 0);
     if (bytes > limits.maxBytes) {
       return NextResponse.json({ error: '本站素材合计上限为 ' + formatUploadLimit(limits.maxBytes) }, { status: 400 });
     }
+    bytes = await addStoredReferences(sources, files, videos, {
+      userId: session.user.id, signal: request.signal, maxBytes: limits.maxBytes,
+      maxImageBytes: MAX_REFERENCE_BYTES, maxVideoBytes: limits.maxVideoBytes, bytes,
+    });
     let clips;
     try {
       validateVideoImages(config.channel.type, files);
@@ -92,7 +93,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     const params = {
-      videoCount: clips.length || undefined,
+      videoCount: clips.length || undefined, sourceGenerationId, sourceVideoGenerationId,
       referenceDigest: videoReferenceDigest([...files, ...referenceVideos]),
       modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length, clientRequestId: body.clientRequestId,
       aspectRatio: options.inheritRatio ? undefined : options.ratio,
@@ -106,6 +107,7 @@ export async function POST(request: NextRequest) {
       .catch(error => console.error('Video settlement failed', generation.id, error));
     return NextResponse.json({ success: true, data: { id: generation.id, status: generation.status, type: generation.type } });
   } catch (error) {
+    if (error instanceof VideoInputError) return NextResponse.json({ error: error.message }, { status: 400 });
     if (error instanceof Error && error.message === 'Daily limit reached') {
       return NextResponse.json({ error: '今日生成次数已达上限' }, { status: 429 });
     }

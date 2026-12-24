@@ -21,11 +21,13 @@ type InitialFeed = { completed: Generation[]; tasks: PendingGenerationTask[] };
 export function MediaStudio({ models, initial }: { models: Choice[]; initial?: InitialFeed }) {
   const params = useSearchParams();
   const referenceId = params.get('referenceId');
+  const referenceVideoId = params.get('referenceVideoId');
   const requested = params.get('mode') === 'video' ? 'video' : 'image';
-  const available = referenceId && models.some(m => m.reference) ? models.filter(m => m.reference) : models;
   const [selection, setSelection] = useState('');
-  const selected = available.find(m => m.kind === requested && m.id === selection)
-    || available.find(m => m.kind === requested) || available[0];
+  const compatible = models.filter(m => (!referenceId || m.reference) && (!referenceVideoId || m.videoReference));
+  const selected = compatible.find(m => m.kind === requested && m.id === selection)
+    || compatible.find(m => m.kind === requested) || compatible[0]
+    || models.find(m => m.kind === requested) || models[0];
   const kind = selected?.kind || requested;
   const [completed, setCompleted] = useState<Generation[]>(initial?.completed ?? []);
   const [tasks, setTasks] = useState<Task[]>(initial?.tasks ?? []);
@@ -34,7 +36,6 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(!initial);
   const hasInitial = useRef(!!initial);
-  const [reuseCount, setReuseCount] = useState(0);
   const version = useRef(0);
   const disposed = useRef(false);
   const { update } = useSession();
@@ -64,22 +65,33 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
     setTasks(current => [...pending, ...current.filter(t => t.status === 'failed')]);
   }, async () => { await Promise.all([refresh(), update()]); });
 
-  const switchMode = useCallback((mode: MediaKind, id?: string) => {
-    const query = new URLSearchParams({ mode });
-    if (id) query.set('referenceId', id);
+  // Patch only the requested part of the draft. Selecting a model must not detach either source.
+  const updateDraft = useCallback((mode: MediaKind, patch: { image?: string | null; video?: string | null } = {}) => {
+    const query = new URLSearchParams(window.location.search);
+    query.set('mode', mode);
+    for (const [name, value] of [['referenceId', patch.image], ['referenceVideoId', patch.video]] as const) {
+      if (value === null) query.delete(name);
+      else if (value) query.set(name, value);
+    }
     window.history.replaceState(null, '', '/create?' + query);
   }, []);
   useEffect(() => {
-    if (params.get('mode') !== kind) switchMode(kind, referenceId || undefined);
-  }, [params, kind, referenceId, switchMode]);
+    if (params.get('mode') !== kind) updateDraft(kind);
+  }, [params, kind, updateDraft]);
 
-  const reuse = useCallback((generation: Generation) => {
-    const target = selected?.reference ? selected : models.find(m => m.reference);
-    if (!target) return toast({ title: '暂无支持参考图的模型' });
+  const reuse = useCallback((generation: Generation, source: MediaKind) => {
+    const needsImage = source === 'image' || !!referenceId;
+    const needsVideo = source === 'video' || !!referenceVideoId;
+    const choices = models.filter(m => (!needsImage || m.reference) && (!needsVideo || m.videoReference));
+    const target = selected && choices.includes(selected) ? selected
+      : choices.find(m => m.kind === source) || choices[0];
+    if (!target) return toast({ title: '暂无支持这些参考素材的模型，请检查已选素材' });
     setSelection(target.id);
-    setReuseCount(n => n + 1);
-    switchMode(target.kind, generation.id);
-  }, [models, selected, switchMode]);
+    updateDraft(target.kind, { [source]: generation.id });
+    if (source === 'video' ? referenceVideoId : referenceId) {
+      toast({ title: source === 'video' ? '已替换来源视频' : '已替换来源图片' });
+    }
+  }, [models, selected, referenceId, referenceVideoId, updateDraft]);
 
   const removeGeneration = useCallback(async (generation: Generation) => {
     if (busyId || !confirm('确认删除这条作品？删除后将无法继续访问。')) return;
@@ -88,14 +100,15 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
       await deleteGenerationRecord(generation.id);
       version.current++;
       setCompleted(current => current.filter(item => item.id !== generation.id));
-      if (referenceId === generation.id) switchMode(kind);
+      if (referenceId === generation.id) updateDraft(kind, { image: null });
+      if (referenceVideoId === generation.id) updateDraft(kind, { video: null });
       toast({ title: '作品已删除' });
     } catch {
       toast({ title: '删除作品失败', variant: 'destructive' });
     } finally {
       setBusyId(null);
     }
-  }, [busyId, referenceId, switchMode, kind]);
+  }, [busyId, referenceId, referenceVideoId, updateDraft, kind]);
 
   async function removeTask(id: string) {
     const task = tasks.find(item => item.id === id);
@@ -121,9 +134,10 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
                 onClearFailedTasks={() => void clearFailedTasks(tasks)} clearingFailedTasks={clearingFailedTasks} />}
         </div>
       </div>
-      <Composer key={reuseCount} models={models} selected={selected} referenceId={referenceId}
-        onSelect={model => { setSelection(model.id); switchMode(model.kind); }}
-        onClearReference={() => switchMode(kind)} onSubmit={task => {
+      <Composer models={models} selected={selected} referenceId={referenceId} referenceVideoId={referenceVideoId}
+        onSelect={model => { setSelection(model.id); updateDraft(model.kind); }}
+        onClearReference={source => updateDraft(kind, source ? { [source]: null } : { image: null, video: null })}
+        onSubmit={task => {
           version.current++;
           setLoading(false);
           setTasks(current => [task, ...current]);
