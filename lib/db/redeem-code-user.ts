@@ -1,4 +1,5 @@
 import type { RedemptionCode } from '@/types';
+import { invalidateUserCache } from '../cache';
 import { getAdapter } from './connection';
 import { initializeCodesTables } from './invite-code-user';
 
@@ -7,7 +8,7 @@ export async function getRedemptionCodeByCode(code: string): Promise<RedemptionC
   const db = getAdapter();
 
   const [rows] = await db.execute(
-    'SELECT id, code, points, used_by, used_at, expires_at, batch_id, note, created_at FROM redemption_codes WHERE code = ?',
+    'SELECT id, code, points, used_by, used_at, expires_at, batch_id, note, created_at FROM redemption_codes WHERE code = UPPER(?)',
     [code]
   );
   const arr = rows as any[];
@@ -46,13 +47,25 @@ export async function redeemCode(
 
   const db = getAdapter();
   const now = Date.now();
-  await db.execute(
-    'UPDATE redemption_codes SET used_by = ?, used_at = ? WHERE id = ? AND used_by IS NULL',
-    [userId, now, redemptionCode.id]
-  );
-
-  const { updateUserBalance } = await import('./user-balance');
-  await updateUserBalance(userId, redemptionCode.points, 'clamp');
+  const unavailable = 'Redemption code unavailable';
+  try {
+    await db.writeAtomically([
+      {
+        sql: 'UPDATE redemption_codes SET used_by = ?, used_at = ? WHERE id = ? AND used_by IS NULL AND (expires_at IS NULL OR expires_at = 0 OR expires_at > ?)',
+        params: [userId, now, redemptionCode.id, now],
+        requireChange: unavailable,
+      },
+      {
+        sql: 'UPDATE users SET balance = balance + ?, updated_at = ? WHERE id = ? AND disabled = 0',
+        params: [redemptionCode.points, now, userId],
+        requireChange: 'Redemption user unavailable',
+      },
+    ]);
+  } catch (error) {
+    if (error instanceof Error && error.message === unavailable) return { success: false, error: '兑换码已使用或已过期' };
+    throw error;
+  }
+  invalidateUserCache(userId);
 
   return { success: true, points: redemptionCode.points };
 }

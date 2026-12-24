@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getGenerationStatus } from '@/lib/db/generation-lookup-reads';
-import { toClientMediaUrl } from '@/lib/client-media-url';
-import { isOpenAIHostedVideoUrl, rewriteOpenAIVideoUrl } from '@/lib/video-proxy-url';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,16 +31,7 @@ export async function GET(
     const isCompleted = generation.status === 'completed';
     const isFailed = generation.status === 'failed' || generation.status === 'cancelled';
 
-    let url = '';
-    if (isCompleted) {
-      const mappedUrl = toClientMediaUrl(generation.resultUrl, generation.id, generation.type);
-      if (isOpenAIHostedVideoUrl(mappedUrl)) {
-        const { getVideoProxyConfig } = await import('@/lib/db/system-config-video-proxy');
-        url = rewriteOpenAIVideoUrl(mappedUrl, await getVideoProxyConfig());
-      } else {
-        url = mappedUrl;
-      }
-    }
+    const url = generation.resultUrl;
 
     return NextResponse.json({
       success: true,

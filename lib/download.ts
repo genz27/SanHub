@@ -24,6 +24,17 @@ function dataUrlToBlob(dataUrl: string): Blob {
  * Supports both remote URLs and base64 data URLs.
  */
 export async function downloadAsset(url: string, filename: string): Promise<void> {
+  if (url.startsWith('/api/media/')) {
+    const href = new URL(url, window.location.origin);
+    href.searchParams.set('download', '1');
+    const link = document.createElement('a');
+    link.href = href.toString();
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return;
+  }
   let blob: Blob;
 
   if (url.startsWith('data:')) {

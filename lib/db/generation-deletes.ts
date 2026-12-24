@@ -18,6 +18,10 @@ async function removeTerminal(userId: string, ids?: string[], failedOnly = false
   if (!targets.length) return 0;
 
   // Freeze the set before cleanup so newly completed tasks keep their references.
+  // Older MariaDB installations may have created the reference table under a
+  // different database default. Collate only the inner, already filtered IDs.
+  const refId = process.env.DB_TYPE === 'mysql'
+    ? 'CONVERT(id USING utf8mb4) COLLATE utf8mb4_unicode_ci' : 'id';
   let deleted = 0;
   for (let start = 0; start < targets.length; start += 500) {
     const batch = targets.slice(start, start + 500);
@@ -25,7 +29,7 @@ async function removeTerminal(userId: string, ids?: string[], failedOnly = false
     const values = [userId, ...batch];
     const [, removed] = await db.writeAtomically([
       {
-        sql: 'DELETE FROM generation_reference_assets WHERE generation_id IN (SELECT id FROM generations WHERE ' + filter + ')',
+        sql: 'DELETE FROM generation_reference_assets WHERE generation_id IN (SELECT ' + refId + ' FROM generations WHERE ' + filter + ')',
         params: values,
       },
       { sql: 'DELETE FROM generations WHERE ' + filter, params: values },

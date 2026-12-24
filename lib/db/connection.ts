@@ -2,7 +2,7 @@
 import { createDatabaseAdapter, type DatabaseAdapter } from '../db-adapter';
 
 // ========================================
-// 数据库连接（支持 SQLite / MySQL）
+// Shared adapter for this server runtime.
 // ========================================
 
 let adapter: DatabaseAdapter | null = null;
@@ -10,7 +10,7 @@ let adapter: DatabaseAdapter | null = null;
 export function getAdapter(): DatabaseAdapter {
   if (!adapter) {
     adapter = createDatabaseAdapter();
-    console.log(`[DB] Using database type: ${process.env.DB_TYPE || 'sqlite'}`);
+    console.log(`[DB] Using database type: ${process.env.DB_TYPE || 'postgres'}`);
   }
   return adapter;
 }

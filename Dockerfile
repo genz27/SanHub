@@ -39,6 +39,7 @@ ENV NODE_ENV=production
 
 # 构建应用
 RUN npm run build
+RUN node -e "const fs = require('node:fs'), ts = require('typescript'); const src = fs.readFileSync('lib/db/postgres-schema.ts', 'utf8'); fs.writeFileSync('lib/db/postgres-schema.js', ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)"
 
 # ================================
 # Stage 3: Runner
@@ -47,7 +48,7 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 
 # better-sqlite3 需要这些运行时依赖
-RUN apk add --no-cache libc6-compat
+RUN apk add --no-cache libc6-compat ffmpeg
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -62,6 +63,9 @@ RUN adduser --system --uid 1001 nextjs
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/lib/db/postgres-schema.js ./lib/db/postgres-schema.js
+COPY --from=builder /app/scripts/migrate-postgres.cjs ./scripts/migrate-postgres.cjs
+RUN node -e "require('pg'); require('mysql2/promise'); require('./lib/db/postgres-schema')"
 
 # 复制 better-sqlite3 原生模块（standalone 不会自动包含）
 COPY --from=builder /app/node_modules/better-sqlite3 ./node_modules/better-sqlite3

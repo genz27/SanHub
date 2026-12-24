@@ -4,41 +4,33 @@ import { authOptions } from '@/lib/auth';
 import { getSafeImageModels } from '@/lib/db/image-catalog';
 import { getSafeVideoModels } from '@/lib/db/video-catalog';
 import { getPendingGenerations, getUserGenerations } from '@/lib/db/generation-list-reads';
-import { getVideoProxyConfig } from '@/lib/db/system-config-video-proxy';
-import { withClientMediaUrl } from '@/lib/client-media-url';
-import { rewriteOpenAIVideoUrl } from '@/lib/video-proxy-url';
 import { buildTaskFromGeneration } from '@/lib/generation-state';
-import type { MediaKind } from '@/lib/media-providers';
 import { MediaStudio } from '@/components/generator/media-studio';
 
-async function initialFeed(userId: string, kind: MediaKind) {
-  const [recent, pending, proxy] = await Promise.all([
-    getUserGenerations(userId, 24, 0, { kind, status: 'feed' }),
-    getPendingGenerations(userId, 200, { kind }),
-    kind === 'video' ? getVideoProxyConfig() : null,
+async function initialFeed(userId: string) {
+  const [recent, pending] = await Promise.all([
+    getUserGenerations(userId, 36, 0, { kind: 'all', status: 'feed' }),
+    getPendingGenerations(userId, 200, { kind: 'all' }),
   ]);
-  const completed = recent.filter(g => g.status === 'completed').map(g => {
-    const media = withClientMediaUrl(g);
-    return proxy ? { ...media, resultUrl: rewriteOpenAIVideoUrl(media.resultUrl, proxy) } : media;
-  });
+  const completed = recent.filter(g => g.status === 'completed');
   const tasks = [...pending, ...recent.filter(g => g.status === 'failed')].map(buildTaskFromGeneration);
-  return { kind, completed, tasks };
+  return { completed, tasks };
 }
 
-export default async function CreatePage({ searchParams }: { searchParams: { mode?: string } }) {
+export default async function CreatePage() {
   const session = await getServerSession(authOptions);
   if (!session?.user) redirect('/login');
-  const kind = searchParams.mode === 'video' ? 'video' : 'image';
   const [images, videos, initial] = await Promise.all([
     getSafeImageModels(true), getSafeVideoModels(true),
-    initialFeed(session.user.id, kind).catch(error => {
+    initialFeed(session.user.id).catch(error => {
       console.error('Initial generation feed unavailable', error);
       return undefined;
     }),
   ]);
   return <MediaStudio
     initial={initial}
-    images={images.map(m => ({
+    models={[...images.map(m => ({
+      kind: 'image' as const,
       id: m.id, name: m.name, apiModel: m.apiModel, provider: m.channelType,
       description: m.description, highlight: m.highlight,
       ratios: m.aspectRatios.map(value => ({ value, label: value })),
@@ -49,8 +41,8 @@ export default async function CreatePage({ searchParams }: { searchParams: { mod
       qualityOptions: m.features.qualityOptions, multiple: m.features.multipleImages,
       cost: m.costPerGeneration, reference: m.features.imageToImage,
       required: m.requiresReferenceImage || !m.features.textToImage,
-    }))}
-    videos={videos.map(m => ({
+    })), ...videos.map(m => ({
+      kind: 'video' as const,
       id: m.id, name: m.name, apiModel: m.apiModel, provider: m.channelType,
       description: m.description, highlight: m.highlight,
       ratios: m.aspectRatios, durations: m.durations,
@@ -58,6 +50,6 @@ export default async function CreatePage({ searchParams }: { searchParams: { mod
       defaultDuration: m.durations.find(item => item.value === m.defaultDuration)?.value ?? m.durations[0]?.value,
       reference: m.features.imageToVideo,
       required: !m.features.textToVideo,
-    }))}
+    }))]}
   />;
 }

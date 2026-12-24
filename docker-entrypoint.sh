@@ -14,17 +14,8 @@ if [ -z "$NEXTAUTH_URL" ]; then
   echo "[SanHub] Using default NEXTAUTH_URL: $NEXTAUTH_URL"
 fi
 
-# Set default admin credentials if not provided
-if [ -z "$ADMIN_EMAIL" ]; then
-  export ADMIN_EMAIL="admin@sanhub.local"
-  echo "[SanHub] Using default ADMIN_EMAIL: $ADMIN_EMAIL"
-fi
-
-if [ -z "$ADMIN_PASSWORD" ]; then
-  export ADMIN_PASSWORD="sanhub123"
-  echo "[SanHub] Using default ADMIN_PASSWORD: sanhub123"
-  echo "[SanHub] ⚠️  Please change the admin password after first login!"
-fi
+# PostgreSQL only seeds an administrator when both credentials were supplied.
+# Existing installations always use the password hash stored in the database.
 
 echo "[SanHub] Starting server..."
 exec "$@"

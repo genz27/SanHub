@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { getImageModelWithChannel } from './db/image-catalog-runtime';
 import { getGenerationMedia } from './db/generation-lookup-reads';
 import { admitGeneration, validRequestId } from './db/generation-client-request';
 import { updateGeneration } from './db/generation-mutations';
 import { checkImageConfig, generateImage } from './image-generator';
-import { resolveImageSize } from './image-sizing';
+import { imageInputBytes, imageRequestOptions } from './image-request';
+import { boundedVideoBody, videoReferenceDigest } from './video-upload';
 import { MAX_REFERENCE_BYTES, validReference, type ReferenceImage } from './media-input';
 import { assertPromptsAllowed } from './prompt-blocklist';
 import { buildErrorResponse, parseDataUrl } from './v1';
@@ -30,17 +32,26 @@ async function readReference(value: unknown, origin: string): Promise<ReferenceI
 }
 
 async function imageData(id: string, url: string, format: string | undefined, origin: string) {
-  if (format === 'url') return { url: origin + '/api/v1/images/' + id + '/content' };
+  const external = /^https?:\/\//i.test(url);
+  if (format === 'url' || (!format && external)) return { url: origin + '/api/v1/images/' + id + '/content' };
   const inline = parseDataUrl(url);
   if (inline) return { b64_json: inline.data };
   if (url.startsWith('file:')) {
     const { readMediaFile } = await import('./media-read');
     const file = await readMediaFile(url);
     if (file) return { b64_json: file.buffer.toString('base64') };
-  } else if (/^https?:\/\//i.test(url)) {
-    if (!format) return { url };
-    const { fetchExternalBuffer } = await import('./safe-fetch');
-    const { buffer } = await fetchExternalBuffer(url, { origin, maxBytes: 64 * 1024 * 1024, timeoutMs: 30000 });
+  } else if (external || url.startsWith('/cache/s3?')) {
+    const { streamProtectedMedia } = await import('./protected-media');
+    const { readResponseBuffer } = await import('./safe-fetch');
+    // Only replay the authorized generation's object. Never forward client range or auth headers.
+    const request = new Request(origin, { signal: AbortSignal.timeout(120000) });
+    const response = await streamProtectedMedia(request, url, id, false, true);
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw new Error('Unavailable image output');
+    }
+    // An 8K Nano Banana 3 PNG can exceed 150 MiB.
+    const buffer = await readResponseBuffer(response, 192 * 1024 * 1024);
     return { b64_json: buffer.toString('base64') };
   }
   throw new Error('Missing image output');
@@ -54,13 +65,14 @@ export async function submitImage(request: NextRequest, edit: boolean) {
   let body;
   let inputs: unknown[];
   try {
+    const payload = boundedVideoBody(request);
     if (request.headers.get('content-type')?.includes('multipart/form-data')) {
-      const form = await request.formData();
+      const form = await payload.formData();
       body = Object.fromEntries(form);
       inputs = [...form.getAll('image'), ...form.getAll('image[]')];
     } else {
-      body = await request.json();
-      inputs = body.images ?? (body.image ? [body.image] : []);
+      body = await payload.json();
+      inputs = body.images ?? (Array.isArray(body.image) ? body.image : body.image ? [body.image] : []);
     }
   } catch {
     return buildErrorResponse('Invalid request body', 400);
@@ -78,23 +90,36 @@ export async function submitImage(request: NextRequest, edit: boolean) {
   const config = selected && await getImageModelWithChannel(selected.id);
   if (!config) return buildErrorResponse('Unknown image model', 400);
   const { model } = config;
-  if (!Array.isArray(inputs) || inputs.length > (model.features.multipleImages ? 10 : 1) ||
-      (edit ? !inputs.length || !model.features.imageToImage : inputs.length || !model.features.textToImage || model.requiresReferenceImage)) {
+  if (!Array.isArray(inputs) || edit !== (inputs.length > 0)) {
     return buildErrorResponse('Unsupported image input', 400);
   }
+  let options;
+  try {
+    options = imageRequestOptions(config.channel.type, model, {
+      size: body.size, aspectRatio: body.aspect_ratio ?? body.aspectRatio,
+      imageSize: body.image_size ?? body.imageSize, quality: body.quality,
+    }, inputs.length, prompt);
+  } catch (error) {
+    return buildErrorResponse((error as Error).message, 400);
+  }
   const origin = new URL(process.env.NEXTAUTH_URL || request.url).origin;
-  let images;
+  const images: ReferenceImage[] = [];
   try {
     checkImageConfig(config);
     await assertPromptsAllowed([prompt]);
-    images = await Promise.all(inputs.map(value => readReference(value, origin)));
-    if (!images.every(validReference)) throw new Error('Invalid reference');
+    let bytes = 0;
+    for (let offset = 0; offset < inputs.length; offset += 3) {
+      const batch = await Promise.all(inputs.slice(offset, offset + 3).map(value => readReference(value, origin)));
+      if (!batch.every(validReference)) throw new Error('Invalid reference');
+      bytes = imageInputBytes(config.channel.type, model.apiModel, batch, bytes);
+      images.push(...batch);
+    }
   } catch {
     return buildErrorResponse('Invalid prompt, image or model configuration', 400);
   }
   const params = {
     modelId: model.id, model: model.apiModel, clientRequestId, imageCount: images.length,
-    quality: typeof body.quality === 'string' ? body.quality : undefined, ...resolveImageSize(body.size),
+    referenceDigest: videoReferenceDigest(images), ...options,
   };
   try {
     const { generation, created } = await admitGeneration({
@@ -105,11 +130,14 @@ export async function submitImage(request: NextRequest, edit: boolean) {
     if (created) {
       try {
         if (!await updateGeneration(id, { status: 'processing' }, SERVICE_OWNER)) throw new Error('Task not available');
-        const result = await generateImage({ ...params, prompt, images }, config);
+        const safetyIdentifier = createHash('sha256').update(SERVICE_OWNER).digest('hex');
+        const result = await generateImage({ ...params, prompt, images, safetyIdentifier }, config);
         const { saveMediaAsync } = await import('./media-storage');
         const resultUrl = await saveMediaAsync(id, result.url, { publicBaseUrl: origin });
-        await updateGeneration(id, { status: 'completed', resultUrl }, SERVICE_OWNER);
-        url = result.url;
+        if (!await updateGeneration(id, { status: 'completed', resultUrl }, SERVICE_OWNER)) {
+          throw new Error('Image task is no longer active');
+        }
+        url = format === 'b64_json' && !result.url.startsWith('data:') ? resultUrl : result.url;
       } catch (error) {
         await updateGeneration(id, { status: 'failed', errorMessage: 'Image generation failed' }, SERVICE_OWNER);
         throw error;
@@ -121,7 +149,7 @@ export async function submitImage(request: NextRequest, edit: boolean) {
     if (!url) return buildErrorResponse('Missing image output', 502, 'server_error');
     return Response.json({
       created: Math.floor(generation.createdAt / 1000), data: [await imageData(id, url, format, origin)],
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Authorization' } });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Request ID already used')) return buildErrorResponse(error.message, 409);
     return buildErrorResponse('Image generation failed', 502, 'server_error');

@@ -4,6 +4,8 @@ import { admitGeneration, validRequestId } from '@/lib/db/generation-client-requ
 import { MAX_REFERENCE_BYTES, validReference } from '@/lib/media-input';
 import { assertPromptsAllowed } from '@/lib/prompt-blocklist';
 import { resolveVideoOptions } from '@/lib/sora';
+import { boundedVideoBody, validateVideoImages, videoReferenceDigest } from '@/lib/video-upload';
+import { MUSE_VIDEO_SIZES, videoRatio } from '@/lib/video-references';
 import { runVideo } from '@/lib/video-task';
 import { buildErrorResponse, parseDataUrl } from '@/lib/v1';
 import { requireApiKey, SERVICE_OWNER, serviceModels, videoStatus } from '@/lib/v1-media';
@@ -18,8 +20,14 @@ export async function POST(request: NextRequest) {
   if (!validRequestId(clientRequestId)) return buildErrorResponse('Invalid Idempotency-Key', 400);
   let body;
   try {
-    body = request.headers.get('content-type')?.includes('multipart/form-data')
-      ? Object.fromEntries(await request.formData()) : await request.json();
+    const input = boundedVideoBody(request);
+    if (request.headers.get('content-type')?.includes('multipart/form-data')) {
+      const form = await input.formData();
+      if (form.getAll('input_reference').length > 1) return buildErrorResponse('Expected a single input_reference', 400);
+      body = Object.fromEntries(form);
+    } else {
+      body = await input.json();
+    }
   } catch {
     return buildErrorResponse('Invalid request body', 400);
   }
@@ -33,15 +41,21 @@ export async function POST(request: NextRequest) {
   if (!config) return buildErrorResponse('Unknown video model', 400);
   const { model } = config;
   const size = body.size;
-  if (size && !['1280x720', '720x1280'].includes(size)) return buildErrorResponse('Invalid size', 400);
-  const ratio = size === '720x1280' ? '9:16' : '16:9';
-  const aspectRatio = size ? model.aspectRatios.find(a => a.value === ratio || a.label === ratio)?.value
+  const sizes = config.channel.type === 'meta' ? MUSE_VIDEO_SIZES : { '16:9': '1280x720', '9:16': '720x1280' };
+  const ratio = Object.entries(sizes).find(([, pixels]) => pixels === size)?.[0];
+  if (size != null && !ratio) return buildErrorResponse('Invalid size', 400);
+  const aspectRatio = size ? model.aspectRatios.find(a => videoRatio(a.value) === ratio)?.value
     : model.defaultAspectRatio;
   if (!aspectRatio) return buildErrorResponse('Unsupported aspect ratio', 400);
-  const duration = body.seconds == null ? model.defaultDuration : String(body.seconds) + 's';
+  if (body.seconds != null && (!['string', 'number'].includes(typeof body.seconds) || !/^[1-9]\d*$/.test(String(body.seconds)))) {
+    return buildErrorResponse('Invalid seconds', 400);
+  }
+  const duration = body.seconds == null ? model.defaultDuration
+    : model.durations.find(item => parseInt(item.value, 10) === Number(body.seconds))?.value;
+  if (!duration) return buildErrorResponse('Unsupported seconds', 400);
   const files = [];
+  let options;
   try {
-    resolveVideoOptions(config, { duration, aspectRatio });
     await assertPromptsAllowed([prompt]);
     const reference = body.input_reference;
     if (reference != null) {
@@ -54,10 +68,18 @@ export async function POST(request: NextRequest) {
     if (!(files.length ? model.features.imageToVideo : model.features.textToVideo)) {
       return buildErrorResponse('Unsupported video mode', 400);
     }
+    validateVideoImages(config.channel.type, files);
+    options = resolveVideoOptions(config, {
+      prompt, files, duration, aspectRatio, resolution: size && config.channel.type === 'xai' ? '720p' : undefined,
+    });
   } catch (error) {
     return buildErrorResponse((error as Error).message, 400);
   }
-  const params = { modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length, aspectRatio, duration, clientRequestId };
+  const params = {
+    modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length,
+    referenceDigest: videoReferenceDigest(files), aspectRatio: options.inheritRatio ? undefined : aspectRatio,
+    resolution: options.resolution, duration, clientRequestId,
+  };
   try {
     const { generation, created } = await admitGeneration({
       userId: SERVICE_OWNER, type: 'sora-video', prompt, params, resultUrl: '', cost: 0, status: 'pending',

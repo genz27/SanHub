@@ -9,10 +9,7 @@ import {
 } from '@/lib/db/generation-list-reads';
 import type { Generation } from '@/types';
 import { getDailyLimitConfig } from '@/lib/db/system-config-daily-limit';
-import { getVideoProxyConfig } from '@/lib/db/system-config-video-proxy';
 import { getUserDailyUsage, type DailyUsageKind } from '@/lib/db/usage';
-import { withClientMediaUrl } from '@/lib/client-media-url';
-import { rewriteOpenAIVideoUrl } from '@/lib/video-proxy-url';
 import { checkRateLimit, RateLimitConfig } from '@/lib/rate-limit';
 
 const HISTORY_KINDS = new Set<UserGenerationKindFilter>(['all', 'video', 'image']);
@@ -74,14 +71,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '请先登录' }, { status: 401 });
     }
 
-    const [generations, config, pendingGenerations, usageBundle] = await Promise.all([
+    const [generations, pendingGenerations, usageBundle] = await Promise.all([
       getUserGenerations(session.user.id, limit, offset, {
         kind,
         status,
         query: searchParams.get('q') || undefined,
         oldest: searchParams.get('order') === 'oldest',
       }),
-      kind === 'image' ? null : getVideoProxyConfig(),
       includePending
         ? getPendingGenerations(session.user.id, pendingLimit, { kind: pendingKind })
         : Promise.resolve(null),
@@ -93,14 +89,6 @@ export async function GET(request: NextRequest) {
         : Promise.resolve(null),
     ]);
 
-    const processedGenerations = generations.map((generation) => {
-      const mapped = withClientMediaUrl(generation);
-      if (!config) return mapped;
-      const resultUrl = rewriteOpenAIVideoUrl(mapped.resultUrl, config);
-      if (resultUrl === mapped.resultUrl) return mapped;
-      return { ...mapped, resultUrl };
-    });
-    
     const pending = pendingGenerations?.map((task: Generation) => ({
       id: task.id,
       prompt: task.prompt,
@@ -116,14 +104,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        data: processedGenerations,
+        data: generations,
         ...(pending ? { pending } : {}),
         ...(usageBundle ? { usage: usageBundle.usage, limits: usageBundle.limits } : {}),
         page,
         limit,
         kind,
         status,
-        hasMore: processedGenerations.length === limit,
+        hasMore: generations.length === limit,
       },
       { 
         headers: {

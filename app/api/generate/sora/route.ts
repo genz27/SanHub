@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { readVideo, videoSubmission } from '@/lib/video-upload';
+import { readVideo, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
 import { editTier, referenceError, videoReferenceLimits } from '@/lib/video-references';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -33,6 +32,9 @@ export async function POST(request: NextRequest) {
     if (!body || typeof body.modelId !== 'string' || typeof body.prompt !== 'string' || !body.prompt.trim()) {
       return NextResponse.json({ error: 'Model and prompt are required' }, { status: 400 });
     }
+    if ([body.duration, body.aspectRatio, body.resolution].some(value => value != null && typeof value !== 'string')) {
+      return NextResponse.json({ error: 'Invalid video options' }, { status: 400 });
+    }
     const prompt = body.prompt.trim();
     const [config] = await Promise.all([getVideoModelWithChannel(body.modelId), assertPromptsAllowed([prompt])]);
     if (!config) return NextResponse.json({ error: 'Unknown video model' }, { status: 404 });
@@ -44,24 +46,10 @@ export async function POST(request: NextRequest) {
         (body.referenceImageUrl && typeof body.referenceImageUrl !== 'string') || !validRequestId(body.clientRequestId)) {
       return NextResponse.json({ error: 'Invalid reference image' }, { status: 400 });
     }
-    if (videos.length > limits.videos || (imageCount && !model.features.imageToVideo) ||
+    if (videos.length > limits.videos || (videos.length && !model.features.videoToVideo) ||
+        (imageCount && !model.features.imageToVideo) ||
         (!imageCount && !videos.length && !model.features.textToVideo) || (limits.edit && imageCount && videos.length)) {
       return NextResponse.json({ error: 'Unsupported video mode' }, { status: 400 });
-    }
-    const clips = await Promise.all(videos.map(video => readVideo(video, limits))).catch(() => null);
-    if (!clips) return NextResponse.json({ error: limits.fps ? '请使用含有效视频轨道的 24 fps 视频' : '无法读取参考视频，请检查格式' }, { status: 400 });
-    const editing = limits.edit && clips.length > 0;
-    let options;
-    try {
-      if (editing) {
-        const tier = editTier(model.durations, clips[0].seconds);
-        if (!tier) throw new Error('No configured duration covers this video');
-        options = resolveVideoOptions(config, { duration: tier.value });
-      } else {
-        options = resolveVideoOptions(config, body);
-      }
-    } catch (error) {
-      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     const origin = request.nextUrl.origin;
     if (body.referenceImageUrl) {
@@ -77,16 +65,38 @@ export async function POST(request: NextRequest) {
     const bytes = files.reduce((sum: number, file: { data: string }) =>
       sum + Buffer.byteLength(file.data.slice(file.data.indexOf(',') + 1), 'base64'), 0) +
       videos.reduce((sum, video) => sum + video.size, 0);
+    if (bytes > limits.maxBytes) {
+      return NextResponse.json({ error: '本站素材合计上限为 ' + limits.maxBytes / 1024 / 1024 + ' MiB' }, { status: 400 });
+    }
+    let clips;
+    try {
+      validateVideoImages(config.channel.type, files);
+      clips = await Promise.all(videos.map(video => readVideo(video, limits)));
+    } catch (error) {
+      const message = error instanceof VideoInputError ? error.message : '无法读取参考视频，请检查格式和视频轨道';
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
     const problem = referenceError(limits, files.length, clips.map(clip => clip.seconds), bytes);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
     const referenceVideos = clips.map(clip => clip.file);
-    const hash = createHash('sha256');
-    for (const file of [...files, ...referenceVideos]) hash.update(file.mimeType).update(file.data);
+    const editing = limits.edit && clips.length > 0;
+    let options;
+    try {
+      const tier = editing ? editTier(model.durations, clips[0].seconds) : undefined;
+      if (editing && !tier) throw new Error('No configured duration covers this video');
+      options = resolveVideoOptions(config, {
+        prompt, files, referenceVideos, resolution: body.resolution,
+        duration: tier?.value ?? body.duration, aspectRatio: editing ? undefined : body.aspectRatio,
+      });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
     const params = {
       videoCount: clips.length || undefined,
-      referenceDigest: files.length || clips.length ? hash.digest('hex') : undefined,
+      referenceDigest: videoReferenceDigest([...files, ...referenceVideos]),
       modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length, clientRequestId: body.clientRequestId,
-      aspectRatio: editing ? undefined : body.aspectRatio || model.defaultAspectRatio, duration: options.duration.value, progress: 0,
+      aspectRatio: options.inheritRatio ? undefined : options.ratio,
+      resolution: options.resolution, duration: options.duration.value, progress: 0,
     };
     const { generation, created } = await admitGeneration({
       userId: session.user.id, type: 'sora-video', prompt, params,

@@ -35,9 +35,9 @@ curl "$BASE_URL/api/v1/videos/$VIDEO_ID" -H "Authorization: Bearer $V1_API_KEY"
 curl "$BASE_URL/api/v1/videos/$VIDEO_ID/content" -H "Authorization: Bearer $V1_API_KEY" -L -o clip.mp4
 ```
 
-提交支持 JSON 和 multipart。必填 `model`、`prompt`。可选 `seconds` 为模型已配置的整秒数，`size` 支持 `1280x720` 或 `720x1280`，用来选择横竖屏。厂商决定实际输出像素。如模型支持图生视频，可带一个 `input_reference` 文件或图片 Data URL，限制与图片接口相同。
+提交支持 JSON 和 multipart。必填 `model`、`prompt`。`seconds` 只能选模型已经定价的整秒数。`size` 可用 `1280x720` 或 `720x1280` 选择横竖屏。Muse Video 2 还支持 `960x720`、`720x960`、`720x720` 和 `1680x720`，时长范围为 4–30 秒。其他模型的实际像素由厂商决定。此服务接口支持单个 `input_reference` 图片文件或图片 Data URL。多图和参考视频请在创作页按所选模型添加。
 
-首次提交返回 201，`id` 为本站任务 ID。状态按 `queued`、`in_progress`、`completed` 或 `failed` 返回。请以数秒间隔查询，对 429、503 使用退避。只有完成后才能下载。媒体可能重定向至存储桶或厂商签名地址，请勿向跨域目标转发本站凭据。本地文件支持 Range、If-None-Match 和 If-Range。
+首次提交返回 201，`id` 为本站任务 ID。状态按 `queued`、`in_progress`、`completed` 或 `failed` 返回。请以数秒间隔查询，对 429、503 使用退避。只有完成后才能下载。内容接口校验服务密钥和任务归属后直接返回媒体流。本地文件和私有桶支持 Range、If-None-Match 和 If-Range。
 
 ## 重复请求与错误
 

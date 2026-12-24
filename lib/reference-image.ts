@@ -76,7 +76,7 @@ async function readInternalGenerationImage(
   }
 
   const isPrivilegedUser =
-    options.userRole === 'admin' || options.userRole === 'moderator';
+    options.userRole === 'admin';
   if (generation.userId !== options.userId && !isPrivilegedUser) {
     throw new Error('Reference generation is not accessible');
   }
@@ -99,6 +99,18 @@ async function readInternalGenerationImage(
       base64,
       dataUrl: `data:${mimeType};base64,${base64}`,
     };
+  }
+
+  const { bucketPointer, fetchBucketObject } = await import('./s3-cache');
+  const pointer = bucketPointer(generation.resultUrl, generationId);
+  if (pointer) {
+    const { readResponseBuffer } = await import('./safe-fetch');
+    const response = await fetchBucketObject(pointer, new Request(options.origin, {
+      signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    }));
+    const mimeType = ensureImageMimeType(response.headers.get('content-type') || '');
+    const base64 = (await readResponseBuffer(response, options.maxBytes)).toString('base64');
+    return { mimeType, base64, dataUrl: `data:${mimeType};base64,${base64}` };
   }
 
   const parsedDataUrl = parseDataUrl(generation.resultUrl);

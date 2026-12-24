@@ -1,10 +1,10 @@
-import { uploadImageForApi, type ImageGenerateRequest } from './image-generator-shared';
+import type { ImageGenerateRequest } from './image-generator-shared';
 import { imageUrl, waitForMedia, type NativeApi } from './native-api';
 
 export async function generateWithModelScope(
   api: NativeApi, model: string, request: ImageGenerateRequest, size?: string
 ): Promise<string> {
-  const references = await Promise.all((request.images ?? []).map((image, i) => uploadImageForApi(imageUrl(image), i)));
+  const references = (request.images ?? []).map(imageUrl);
   const task = await api.json(api.base + '/images/generations', {
     model, prompt: request.prompt, size, image_url: references.length ? references : undefined,
   });

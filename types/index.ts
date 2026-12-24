@@ -89,6 +89,7 @@ export interface Generation {
 
 // 生成参数
 export interface GenerationParams {
+  previewUrl?: string;
   model?: string;
   modelId?: string;
   modelName?: string;
@@ -96,6 +97,7 @@ export interface GenerationParams {
   sourceGenerationId?: string;
   aspectRatio?: string;
   duration?: string;
+  resolution?: string;
   videoConfigObject?: VideoConfigObject;
   imageSize?: string;
   quality?: string;
@@ -396,6 +398,8 @@ export interface ImageBucketConfig {
   id: string;
   name: string;
   provider: ImageBucketProvider;
+  preset?: 'r2' | 'aws' | 'custom';
+  credentialsSaved?: boolean;
   baseUrl: string;
   apiKey: string;
   secretKey?: string;
@@ -452,9 +456,6 @@ export interface SystemConfig {
   picuiApiKey: string;
   picuiBaseUrl: string;
   imageStorage: ImageStorageConfig;
-  // 视频加速配置
-  videoProxyEnabled: boolean;
-  videoProxyBaseUrl: string;
   pricing: PricingConfig;
   registerEnabled: boolean;
   defaultBalance: number;
@@ -502,6 +503,7 @@ export interface SoraGenerateRequest {
   modelId?: string;
   aspectRatio?: string;
   duration?: string;
+  resolution?: string;
   videoConfigObject?: VideoConfigObject;
   video_config?: VideoConfigObject;
   files?: { mimeType: string; data: string }[];

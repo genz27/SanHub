@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import type { SoraGenerateRequest } from '@/types';
 import { getVideoModelWithChannel } from './db/video-catalog-runtime';
 import { modelBase, supportsProvider } from './media-providers';
-import { videoReferenceLimits } from './video-references';
+import { videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits } from './video-references';
 import { appendImage, googleInteraction, imageBytes, imageUrl, nativeApi, waitForMedia } from './native-api';
 
 type VideoConfig = NonNullable<Awaited<ReturnType<typeof getVideoModelWithChannel>>>;
@@ -13,30 +14,49 @@ export function resolveVideoOptions(config: VideoConfig, request: Partial<SoraGe
   }
   if (!effectiveApiKey.split(',').some(key => key.trim()) || !model.apiModel) throw new Error('Missing video credentials');
   const baseUrl = modelBase(channel.type, 'video', effectiveBaseUrl, model.apiModel);
-  const duration = model.durations.find(d => d.value === (request.duration || model.defaultDuration));
-  if (!duration || !/^\d+s?$/.test(duration.value) || !Number.isSafeInteger(duration.cost) || duration.cost < 0) {
+  const duration = model.durations.find(d => d.value === (request.duration ?? model.defaultDuration));
+  if (!duration || !/^[1-9]\d*s?$/.test(duration.value) || !Number.isSafeInteger(duration.cost) || duration.cost < 0) {
     throw new Error('Invalid video duration or price');
   }
-  const aspect = request.aspectRatio || model.defaultAspectRatio;
-  if (!model.aspectRatios.some(a => a.value === aspect)) throw new Error('Invalid video aspect ratio');
-  const ratio = aspect === 'landscape' ? '16:9' : aspect === 'portrait' ? '9:16' : aspect === 'square' ? '1:1' : aspect;
-  return { baseUrl, ratio, seconds: parseInt(duration.value, 10), duration };
+  const { files = [], referenceVideos = [] } = request;
+  const limits = videoReferenceLimits(channel.type, model.apiModel, duration.value);
+  if (files.length > limits.images || referenceVideos.length > limits.videos ||
+      (referenceVideos.length && limits.edit && files.length)) throw new Error('Unsupported video references');
+  if (channel.type === 'vertex' && model.apiModel.startsWith('veo-') &&
+      files.some(file => !['image/jpeg', 'image/png'].includes(file.mimeType))) {
+    throw new Error('Veo 参考图请使用 JPEG 或 PNG');
+  }
+  const promptError = videoPromptError(channel.type, model.apiModel, request.prompt || '', files.length, referenceVideos.length);
+  if (promptError) throw new Error(promptError);
+  const options = videoOutputOptions(channel.type, model.apiModel, duration.value, files.length, referenceVideos.length);
+  const seconds = parseInt(duration.value, 10);
+  if (!Number.isSafeInteger(seconds) || (options.known && !options.seconds.includes(seconds))) {
+    throw new Error('Invalid video duration');
+  }
+  const aspect = request.aspectRatio ?? model.defaultAspectRatio;
+  const ratio = videoRatio(aspect);
+  if (!model.aspectRatios.some(a => videoRatio(a.value) === ratio) || (options.known && !options.ratios.includes(ratio))) {
+    throw new Error('Invalid video aspect ratio');
+  }
+  if (request.resolution != null && !options.resolutions.includes(request.resolution)) {
+    throw new Error('Invalid video resolution');
+  }
+  const resolution = request.resolution ?? (options.defaultResolution || undefined);
+  return { baseUrl, ratio, seconds, duration, resolution, inheritRatio: options.inheritRatio };
 }
 
 export async function generateNativeVideo(
   request: SoraGenerateRequest,
   onProgress?: (progress: number) => void,
-  resolved?: VideoConfig
+  resolved?: VideoConfig,
+  ownerId?: string
 ) {
   const config = resolved ?? (request.modelId ? await getVideoModelWithChannel(request.modelId) : null);
   if (!config) throw new Error('Unknown video model');
-  const { baseUrl, ratio, seconds, duration } = resolveVideoOptions(config, request);
+  const { baseUrl, ratio, seconds, duration, resolution, inheritRatio } = resolveVideoOptions(config, request);
   const { model: { apiModel: model }, channel, effectiveApiKey: apiKey } = config;
   const api = nativeApi({ ...channel, baseUrl, apiKey }, 'video');
   const { prompt, files = [], referenceVideos = [] } = request;
-  const limits = videoReferenceLimits(api.type, model, duration.value);
-  if (files.length > limits.images || referenceVideos.length > limits.videos ||
-      (referenceVideos.length && limits.edit && files.length)) throw new Error('Unsupported video references');
   const image = files[0];
   const result = (url: string) => ({ type: 'sora-video' as const, cost: duration.cost, url });
 
@@ -50,7 +70,7 @@ export async function generateNativeVideo(
           image: { bytesBase64Encoded: imageBytes(file), mimeType: file.mimeType }, referenceType: 'asset',
         })) : undefined,
       }],
-      parameters: { aspectRatio: ratio, durationSeconds: seconds, sampleCount: 1 },
+      parameters: { aspectRatio: ratio, durationSeconds: seconds, resolution, sampleCount: 1 },
     });
     if (!operation.name) throw new Error('Missing Google operation name');
     return result(await waitForMedia(async () => {
@@ -65,7 +85,7 @@ export async function generateNativeVideo(
 
   if (api.type === 'gemini' || api.type === 'vertex') {
     return result(await googleInteraction(api, model, prompt, files, {
-      type: 'video', aspect_ratio: ratio, duration: seconds + 's',
+      type: 'video', aspect_ratio: ratio, duration: seconds + 's', resolution,
     }, referenceVideos));
   }
 
@@ -74,7 +94,7 @@ export async function generateNativeVideo(
     const job = referenceVideos.length
       ? await api.json(endpoint + '/edits', { model, prompt, video: { url: imageUrl(referenceVideos[0]) } })
       : await api.json(endpoint + '/generations', {
-          model, prompt, duration: seconds, aspect_ratio: ratio,
+          model, prompt, duration: seconds, aspect_ratio: inheritRatio ? undefined : ratio, resolution,
           image: files.length === 1 ? { url: imageUrl(image) } : undefined,
           reference_images: files.length > 1 ? files.map(file => ({ url: imageUrl(file) })) : undefined,
         });
@@ -91,6 +111,7 @@ export async function generateNativeVideo(
   if (api.type === 'meta') {
     body = {
       model, prompt, duration: seconds, ratio,
+      safety_identifier: ownerId ? createHash('sha256').update(ownerId).digest('hex') : undefined,
       reference_videos: referenceVideos.length ? referenceVideos.map(file => ({ video_url: imageUrl(file) })) : undefined,
       reference_images: image ? files.map(file => ({ image_url: imageUrl(file) })) : undefined,
     };
@@ -115,6 +136,6 @@ export async function generateNativeVideo(
     if (!['queued', 'in_progress'].includes(task.status)) throw new Error('Video generation failed');
     if (Number.isFinite(task.progress)) onProgress?.(Math.min(99, task.progress));
     task = undefined;
-  });
+  }, api.type === 'meta' ? 10_000 : undefined);
   return { type: 'sora-video' as const, cost: duration.cost, url: '', content: await api.send(url + '/content') };
 }

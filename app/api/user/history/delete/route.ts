@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     switch (action) {
       case 'single':
         // 删除单个
-        if (!id) {
+        if (typeof id !== 'string' || !id || id.length > 128) {
           return NextResponse.json({ error: '缺少 id 参数' }, { status: 400 });
         }
         const success = await deleteGeneration(id, session.user.id);
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
 
       case 'batch':
         // 批量删除
-        if (!ids || !Array.isArray(ids) || ids.length === 0) {
+        if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id || id.length > 128)) {
           return NextResponse.json({ error: '缺少 ids 参数' }, { status: 400 });
         }
         if (ids.length > 100) {
@@ -68,9 +68,9 @@ export async function POST(request: NextRequest) {
       { headers: rateLimit.headers }
     );
   } catch (error) {
-    console.error('Delete history error:', error);
+    console.error('Delete history error:', (error as { code?: string }).code);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : '删除失败' },
+      { error: '删除失败，请稍后重试' },
       { status: 500 }
     );
   }

@@ -18,3 +18,13 @@
     min-height: calc(100dvh - 164px - env(safe-area-inset-bottom));
   }
 }
+
+.shell :global(.result-strip) { container-type: inline-size; }
+.shell :global(.result-tile) {
+  height: min(40cqw, clamp(128px, 17dvh, 166px));
+  max-width: 100%;
+  flex: none;
+}
+@media (max-width: 640px) {
+  .shell :global(.result-tile) { height: min(28cqw, 112px); }
+}

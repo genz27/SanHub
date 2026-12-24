@@ -1,32 +1,46 @@
-version: '3.8'
-
 services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    shm_size: 256m
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a database administrator password}
+      POSTGRES_DB: sanhub
+      SANHUB_DB_PASSWORD: ${PGPASSWORD:?Set a separate application password}
+    volumes:
+      - sanhub_pg:/var/lib/postgresql
+      - ./scripts/postgres-init.sql:/docker-entrypoint-initdb.d/10-sanhub.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "sanhub"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
   sanhub:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: sanhub
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
-      - NODE_ENV=production
-      # NEXTAUTH_SECRET 和 NEXTAUTH_URL 会自动生成，无需手动配置
-      # 如需自定义，取消注释以下行：
-      # - NEXTAUTH_URL=https://your-domain.com
-      # - NEXTAUTH_SECRET=your-secret-key-here
-      
-      # 管理员账号（首次启动自动创建，可在管理后台修改密码）
-      # 默认: admin@sanhub.local / sanhub123
-      # - ADMIN_EMAIL=admin@example.com
-      # - ADMIN_PASSWORD=your-password
-      
-      # API Keys（可选，也可在管理后台配置）
-      # - GEMINI_API_KEY=
-      # - ZIMAGE_API_KEY=
-      # - GITEE_API_KEY=
+      NODE_ENV: production
+      DB_TYPE: postgres
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: sanhub
+      PGUSER: sanhub_app
+      PGPASSWORD: ${PGPASSWORD:?Set the application database password}
+      PGPOOL_SIZE: ${PGPOOL_SIZE:-16}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?Set the session secret}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Set the initial administrator email}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set the initial administrator password}
     volumes:
       - sanhub_data:/app/data
-
 volumes:
   sanhub_data:
+  sanhub_pg:

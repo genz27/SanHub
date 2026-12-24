@@ -2,7 +2,6 @@
 import { getSoraConfig, warmupSoraConfig } from './sora-config';
 import { loadUndici } from './undici-http';
 import {
-  applyProxiedVideoUrl,
   fetchWithRetry,
   parseVideoUrl,
   shouldUseApexerVideoContract,
@@ -509,7 +508,7 @@ export async function generateVideo(
     const isCompleted = isCompletedStatus(taskResponse.status);
     if (taskResponse.url || isCompleted) {
       if (taskResponse.url) {
-        const videoUrl = await applyProxiedVideoUrl(parseVideoUrl(taskResponse.url));
+        const videoUrl = parseVideoUrl(taskResponse.url);
         logInfo('[Sora API v5] Video generation completed:', videoUrl?.substring(0, 80));
         return {
           id: taskResponse.id,
@@ -549,7 +548,7 @@ export async function generateVideo(
         throw new Error('视频生成完成但未返回 URL');
       }
       
-      const videoUrl = await applyProxiedVideoUrl(parseVideoUrl(finalStatus.url));
+      const videoUrl = parseVideoUrl(finalStatus.url);
       return {
         id: finalStatus.id,
         object: finalStatus.object || 'video',
@@ -697,7 +696,7 @@ export async function remixVideo(
 
   // 如果已完成且有 URL
   if (isCompletedStatus(taskResponse.status) && taskResponse.url) {
-    const videoUrl = await applyProxiedVideoUrl(parseVideoUrl(taskResponse.url));
+    const videoUrl = parseVideoUrl(taskResponse.url);
     return {
       id: taskResponse.id,
       object: taskResponse.object || 'video',
@@ -725,7 +724,7 @@ export async function remixVideo(
       throw new Error('Remix 完成但未返回 URL');
     }
 
-    const videoUrl = await applyProxiedVideoUrl(parseVideoUrl(finalStatus.url));
+    const videoUrl = parseVideoUrl(finalStatus.url);
     return {
       id: finalStatus.id,
       object: finalStatus.object || 'video',

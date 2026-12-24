@@ -1,7 +1,9 @@
 /* eslint-disable no-console */
 import { promises as fsp } from 'fs';
 import path from 'path';
-import { fetchExternalBuffer, readResponseBuffer } from './safe-fetch';
+import { Readable } from 'node:stream';
+import { openExternalMedia } from './protected-media';
+import { readResponseBuffer } from './safe-fetch';
 
 type PicuiModule = typeof import('./picui');
 
@@ -78,12 +80,16 @@ function filenameFromUrl(id: string, mediaUrl: string, mimeType: string): string
   return `${id}.${getExtension(mimeType)}`;
 }
 
-async function downloadRemoteMedia(mediaUrl: string): Promise<{ buffer: Buffer; mimeType: string }> {
-  const { buffer, contentType } = await fetchExternalBuffer(mediaUrl, {
-    maxBytes: MAX_REMOTE_MEDIA_BYTES, timeoutMs: 120000, headers: { Accept: 'image/*,video/*' },
-  });
-  const mimeType = contentType.split(';')[0]?.trim() || 'application/octet-stream';
-  return { buffer, mimeType };
+async function uploadKnownLength(response: Response, mimeType: string, filename: string) {
+  const length = Number(response.headers.get('content-length'));
+  if (!response.body || response.headers.has('content-encoding') || !Number.isSafeInteger(length) || length <= 0) return;
+  if (length > MAX_REMOTE_MEDIA_BYTES) {
+    await response.body.cancel();
+    throw new Error('Media too large');
+  }
+  const { uploadStreamToImageBucket } = await loadPicui();
+  const readable = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>);
+  return uploadStreamToImageBucket(readable, length, mimeType, filename);
 }
 
 /**
@@ -152,20 +158,23 @@ export async function saveMediaAsync(
     }
 
     try {
-      const remote = await downloadRemoteMedia(dataUrl);
-      const filename = options.filename || filenameFromUrl(id, dataUrl, remote.mimeType);
-      const uploadedUrl = await uploadBufferToImageBucket(
-        remote.buffer,
-        remote.mimeType,
-        filename,
-        { publicBaseUrl: options.publicBaseUrl }
+      const remote = await openExternalMedia(dataUrl);
+      const mimeType = remote.headers.get('content-type')?.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+      if (remote.status !== 200 || !/^(?:image\/|video\/|application\/octet-stream$)/.test(mimeType)) {
+        await remote.body?.cancel();
+        throw new Error('Invalid remote media');
+      }
+      const filename = options.filename || filenameFromUrl(id, dataUrl, mimeType);
+      const streamed = configuredBucket.provider === 's3-compatible' && await uploadKnownLength(remote, mimeType, filename);
+      const uploadedUrl = streamed || await uploadBufferToImageBucket(
+        await readResponseBuffer(remote, MAX_REMOTE_MEDIA_BYTES), mimeType, filename, { publicBaseUrl: options.publicBaseUrl }
       );
       if (uploadedUrl) {
         console.log('[MediaStorage] Cached media to bucket', id);
         return uploadedUrl;
       }
-    } catch (error) {
-      console.warn('[MediaStorage] Remote media cache failed, keeping original URL:', error);
+    } catch {
+      console.warn('[MediaStorage] Unable to copy remote media to storage', id);
     }
 
     return dataUrl;
@@ -206,7 +215,12 @@ export async function saveVideoResponse(id: string, response: Response, publicBa
   }
   const { resolveDefaultImageBucket, uploadBufferToImageBucket } = await loadPicui();
   const filename = id + '-' + crypto.randomUUID() + '.mp4';
-  if (await resolveDefaultImageBucket() || process.env.MEDIA_FILE_STORAGE === 'false') {
+  const bucket = await resolveDefaultImageBucket();
+  if (bucket?.provider === 's3-compatible') {
+    const url = await uploadKnownLength(response, 'video/mp4', filename);
+    if (url) return url;
+  }
+  if (bucket || process.env.MEDIA_FILE_STORAGE === 'false') {
     const buffer = await readResponseBuffer(response, MAX_REMOTE_MEDIA_BYTES);
     if (!buffer.length || buffer.length > MAX_REMOTE_MEDIA_BYTES) throw new Error('Invalid video size');
     const url = await uploadBufferToImageBucket(buffer, 'video/mp4', filename, { publicBaseUrl });

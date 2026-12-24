@@ -1,4 +1,4 @@
-import type { SystemConfig, PricingConfig, ImageBucketConfig } from '@/types';
+import type { SystemConfig, PricingConfig } from '@/types';
 import {
   DEFAULT_CONTACT_EMAIL,
   DEFAULT_COPYRIGHT,
@@ -12,11 +12,7 @@ import {
 import { getAdapter } from './connection';
 import { cache, CacheKeys, CacheTTL, withCache } from '../cache';
 import { ensureDatabase } from './ready';
-import {
-  LEGACY_IMAGE_BUCKET_ID,
-  resolveImageStorageConfig,
-  sanitizeImageBucket,
-} from './system-config-image-storage';
+import { resolveImageStorageConfig } from './system-config-image-storage';
 
 export {
   getPublicSystemConfig,
@@ -27,7 +23,6 @@ export { getSystemConfigSlice } from './system-config-slice';
 export { getRateLimitConfig, type RateLimitConfigSlice } from './system-config-rate-limit';
 export { getPricingConfig } from './system-config-pricing';
 export { getDailyLimitConfig } from './system-config-daily-limit';
-export { getVideoProxyConfig, type VideoProxyConfig } from './system-config-video-proxy';
 export { getPromptSafetyConfig, type PromptSafetyConfig } from './system-config-prompt-safety';
 export { getLegacySoraConfig, getSoraBackendConfig } from './system-config-sora';
 export { getAnnouncementConfig, type AnnouncementConfigSlice } from './system-config-announcement';
@@ -71,27 +66,10 @@ export async function getSystemConfig(): Promise<SystemConfig> {
         giteeBaseUrl: process.env.GITEE_BASE_URL || 'https://ai.gitee.com/',
         picuiApiKey: process.env.PICUI_API_KEY || '',
         picuiBaseUrl: process.env.PICUI_BASE_URL || 'https://picui.cn/api/v1',
-        imageStorage: {
-          defaultBucketId:
-            process.env.PICUI_API_KEY || process.env.PICUI_BASE_URL
-              ? LEGACY_IMAGE_BUCKET_ID
-              : undefined,
-          buckets:
-            process.env.PICUI_API_KEY || process.env.PICUI_BASE_URL
-              ? [
-                  {
-                    id: LEGACY_IMAGE_BUCKET_ID,
-                    name: 'Legacy PicUI',
-                    provider: 'picui',
-                    baseUrl:
-                      process.env.PICUI_BASE_URL || 'https://picui.cn/api/v1',
-                    apiKey: process.env.PICUI_API_KEY || '',
-                    enabled: true,
-                    forcePathStyle: true,
-                  },
-                ]
-              : [],
-        },
+        imageStorage: resolveImageStorageConfig({
+          picui_base_url: process.env.PICUI_BASE_URL || 'https://picui.cn/api/v1',
+          picui_api_key: process.env.PICUI_API_KEY,
+        }),
         pricing: {
           soraVideo10s: 100,
           soraVideo15s: 150,
@@ -145,8 +123,6 @@ export async function getSystemConfig(): Promise<SystemConfig> {
           imageModels: [],
           videoModels: [],
         },
-        videoProxyEnabled: false,
-        videoProxyBaseUrl: '',
         promptProcessing: {
           filterEnabled: false,
           filterModelId: '',
@@ -196,7 +172,7 @@ export async function getSystemConfig(): Promise<SystemConfig> {
         giteeImage: row.pricing_gitee_image || 30,
       },
       registerEnabled: Boolean(row.register_enabled),
-      defaultBalance: row.default_balance || 100,
+      defaultBalance: Number(row.default_balance ?? 100),
       featureFlags: {
         squareEnabled: row.square_enabled !== 0,
         gachaEnabled: row.gacha_enabled !== 0,
@@ -205,8 +181,8 @@ export async function getSystemConfig(): Promise<SystemConfig> {
       inviteSettings: {
         enabled: row.invite_enabled !== 0,
         rewardEnabled: row.invite_reward_enabled !== 0,
-        inviteeBonusPoints: Number(row.invite_invitee_bonus) || 100,
-        inviterBonusPoints: Number(row.invite_inviter_bonus) || 50,
+        inviteeBonusPoints: Number(row.invite_invitee_bonus ?? 100),
+        inviterBonusPoints: Number(row.invite_inviter_bonus ?? 50),
       },
       announcement: {
         title: row.announcement_title || '',
@@ -238,8 +214,6 @@ export async function getSystemConfig(): Promise<SystemConfig> {
         imageModels: row.disabled_image_models ? JSON.parse(row.disabled_image_models) : [],
         videoModels: row.disabled_video_models ? JSON.parse(row.disabled_video_models) : [],
       },
-      videoProxyEnabled: Boolean(row.video_proxy_enabled),
-      videoProxyBaseUrl: row.video_proxy_base_url || '',
       promptProcessing: {
         filterEnabled: Boolean(row.prompt_filter_enabled),
         filterModelId: row.prompt_filter_model_id || '',
@@ -407,23 +381,16 @@ export async function updateSystemConfig(
     }
   }
   if (updates.imageStorage) {
-    const imageStorage = updates.imageStorage;
-    const buckets = (imageStorage.buckets || []).map((bucket, index) =>
-      sanitizeImageBucket(bucket, index)
-    ).filter((bucket): bucket is ImageBucketConfig => Boolean(bucket));
-
-    const defaultBucketId =
-      typeof imageStorage.defaultBucketId === 'string'
-        ? imageStorage.defaultBucketId
-        : '';
-    const defaultBucket =
-      buckets.find((bucket) => bucket.id === defaultBucketId) ||
-      buckets.find((bucket) => bucket.enabled);
+    const { buckets, defaultBucketId } = resolveImageStorageConfig({
+      image_storage_buckets: updates.imageStorage.buckets,
+      image_storage_default_bucket_id: updates.imageStorage.defaultBucketId,
+    });
+    const defaultBucket = buckets.find((bucket) => bucket.id === defaultBucketId);
 
     fields.push('image_storage_buckets = ?');
     values.push(JSON.stringify(buckets));
     fields.push('image_storage_default_bucket_id = ?');
-    values.push(defaultBucket?.id || '');
+    values.push(defaultBucketId);
 
     if (defaultBucket?.provider === 'picui') {
       fields.push('picui_base_url = ?');
@@ -534,15 +501,6 @@ export async function updateSystemConfig(
       fields.push('disabled_video_models = ?');
       values.push(JSON.stringify(d.videoModels));
     }
-  }
-  // 视频加速配置
-  if (updates.videoProxyEnabled !== undefined) {
-    fields.push('video_proxy_enabled = ?');
-    values.push(updates.videoProxyEnabled ? 1 : 0);
-  }
-  if (updates.videoProxyBaseUrl !== undefined) {
-    fields.push('video_proxy_base_url = ?');
-    values.push(updates.videoProxyBaseUrl);
   }
 
   // 提示词处理配置

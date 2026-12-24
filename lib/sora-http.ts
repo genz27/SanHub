@@ -17,11 +17,6 @@ export const soraUndiciFetch = createAgentFetch('sora', {
   },
 });
 
-export async function applyProxiedVideoUrl(url: string): Promise<string> {
-  const { applyVideoProxy } = await import('./video-proxy');
-  return applyVideoProxy(url);
-}
-
 export function parseVideoUrl(url: string | string[] | unknown): string {
   if (Array.isArray(url)) {
     return url.length > 0 ? parseVideoUrl(url[0]) : '';

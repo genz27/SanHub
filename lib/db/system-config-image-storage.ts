@@ -1,4 +1,5 @@
 import type { ImageBucketConfig, ImageStorageConfig } from '@/types';
+import { LOCAL_STORAGE_ID } from '../storage-presets';
 import { getSystemConfigSlice } from './system-config-slice';
 
 export const LEGACY_IMAGE_BUCKET_ID = 'legacy-picui-default';
@@ -24,6 +25,9 @@ export function sanitizeImageBucket(
         ? bucket.name.trim()
         : `Bucket ${index + 1}`,
     provider,
+    preset: provider === 's3-compatible'
+      ? bucket.preset === 'r2' || bucket.preset === 'aws' ? bucket.preset : 'custom'
+      : undefined,
     baseUrl: typeof bucket.baseUrl === 'string' ? bucket.baseUrl.trim() : '',
     apiKey: typeof bucket.apiKey === 'string' ? bucket.apiKey.trim() : '',
     secretKey:
@@ -85,12 +89,12 @@ export function resolveImageStorageConfig(row?: Record<string, unknown>): ImageS
       ? row.image_storage_default_bucket_id.trim()
       : '';
 
-  if (buckets.length > 0) {
+  if (buckets.length > 0 || defaultBucketId === LOCAL_STORAGE_ID) {
+    const selected = defaultBucketId
+      ? buckets.find((bucket) => bucket.enabled && bucket.id === defaultBucketId)
+      : buckets.find((bucket) => bucket.enabled);
     return {
-      defaultBucketId:
-        defaultBucketId ||
-        buckets.find((bucket) => bucket.enabled)?.id ||
-        buckets[0]?.id,
+      defaultBucketId: selected?.id || LOCAL_STORAGE_ID,
       buckets,
     };
   }
@@ -101,7 +105,7 @@ export function resolveImageStorageConfig(row?: Record<string, unknown>): ImageS
   );
 
   return {
-    defaultBucketId: legacyBucket?.id,
+    defaultBucketId: legacyBucket?.id || LOCAL_STORAGE_ID,
     buckets: legacyBucket ? [legacyBucket] : [],
   };
 }

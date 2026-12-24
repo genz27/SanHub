@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test:media": "node --test scripts/verify-native-media.cjs scripts/verify-official-images.cjs scripts/verify-video-inputs.cjs scripts/verify-storage.cjs scripts/verify-postgres-generations.cjs scripts/verify-postgres-migration.cjs scripts/verify-postgres.cjs",
     "type-check": "tsc --noEmit",
     "lint:fix": "next lint --fix"
   },
@@ -30,6 +31,7 @@
     "mysql2": "^3.20.0",
     "next": "^14.2.33",
     "next-auth": "^4.24.7",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^2.5.4",
@@ -40,6 +42,7 @@
     "@types/bcryptjs": "^2.4.6",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "autoprefixer": "^10.4.20",

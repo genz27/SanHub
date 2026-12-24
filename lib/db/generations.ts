@@ -1,4 +1,6 @@
 import { getAdapter } from './connection';
+import { isPostgres } from '../db-adapter';
+import { generationField, generationMetadataColumns } from './generation-row';
 import { ensureDatabase } from './ready';
 import { deleteGeneration } from './generation-deletes';
 import { clientGenerationReferenceUrls, parseStoredReferenceImages } from '@/lib/generation-reference-media';
@@ -37,7 +39,8 @@ export async function getAllGenerations(options: {
   }
   if (options.search) {
     const pattern = `%${options.search}%`;
-    whereClauses.push('(u.email LIKE ? OR u.name LIKE ? OR g.prompt LIKE ?)');
+    const match = isPostgres() ? 'ILIKE' : 'LIKE';
+    whereClauses.push(`(u.email ${match} ? OR u.name ${match} ? OR g.prompt ${match} ?)`);
     params.push(pattern, pattern, pattern);
   }
 
@@ -55,21 +58,15 @@ export async function getAllGenerations(options: {
          g.created_at, g.updated_at,
          CASE
            WHEN g.result_url IS NULL OR g.result_url = '' THEN NULL
-           WHEN LEFT(g.result_url, 8) = 'https://' OR LEFT(g.result_url, 7) = 'http://' THEN g.result_url
+           WHEN LEFT(g.result_url, 5) = 'file:' THEN 'local'
            ELSE ''
          END AS result_url,
-         JSON_UNQUOTE(JSON_EXTRACT(g.params, '$.model')) AS param_model,
-         JSON_UNQUOTE(JSON_EXTRACT(g.params, '$.modelId')) AS param_model_id,
-         JSON_UNQUOTE(JSON_EXTRACT(g.params, '$.modelName')) AS param_model_name,
-         JSON_UNQUOTE(JSON_EXTRACT(g.params, '$.kind')) AS param_kind,
-         JSON_UNQUOTE(JSON_EXTRACT(g.params, '$.sourceGenerationId')) AS param_source_generation_id,
-         JSON_EXTRACT(g.params, '$.imageCount') AS param_image_count,
-         JSON_EXTRACT(g.params, '$.referenceImages') AS param_reference_images,
+         ${generationMetadataColumns('g.params')},
          im.name AS catalog_model_name,
          u.email as user_email, u.name as user_name
        FROM generations g
        LEFT JOIN users u ON g.user_id = u.id
-       LEFT JOIN image_models im ON im.id = JSON_UNQUOTE(JSON_EXTRACT(g.params, '$.modelId'))
+       LEFT JOIN image_models im ON im.id = ${generationField('modelId', 'g.params')}
        ${whereStr}
        ORDER BY g.created_at DESC
        LIMIT ${limit} OFFSET ${offset}`,
@@ -101,7 +98,7 @@ export async function getAllGenerations(options: {
       ...(imageCount > 0 ? { imageCount } : {}),
       ...(referenceImages.length > 0 ? { referenceImages } : {}),
     },
-    resultUrl: row.result_url === '' ? `/api/media/${row.id}` : row.result_url || '',
+    resultUrl: row.result_url == null ? '' : `/api/media/${row.id}`,
     cost: row.cost,
     status: row.status || 'completed',
     errorMessage: row.error_message,

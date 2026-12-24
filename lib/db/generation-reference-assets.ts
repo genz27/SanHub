@@ -1,4 +1,4 @@
-import type { DatabaseAdapter } from '../db-adapter';
+import { isPostgres, type DatabaseAdapter } from '../db-adapter';
 import { getAdapter } from './connection';
 import { ensureDatabase } from './ready';
 import { MAX_REFERENCE_BYTES } from '../media-input';
@@ -18,12 +18,13 @@ export function databaseReferencePointer(index: number): string {
 
 export async function createGenerationReferenceAssetsTable(db: DatabaseAdapter): Promise<void> {
   const isMysql = (process.env.DB_TYPE || 'sqlite') === 'mysql';
-  const bodyType = isMysql ? 'MEDIUMBLOB' : 'BLOB';
+  const bodyType = isPostgres() ? 'BYTEA' : isMysql ? 'MEDIUMBLOB' : 'BLOB';
+  const indexType = isPostgres() ? 'SMALLINT' : 'TINYINT';
 
   await db.execute(
     `CREATE TABLE IF NOT EXISTS generation_reference_assets (
        generation_id VARCHAR(36) NOT NULL,
-       asset_index TINYINT NOT NULL,
+       asset_index ${indexType} NOT NULL,
        mime_type VARCHAR(100) NOT NULL DEFAULT 'image/jpeg',
        body ${bodyType} NOT NULL,
        created_at BIGINT NOT NULL,
@@ -67,20 +68,14 @@ export async function putGenerationReferenceAsset(
   const safeMime = mimeType.trim() || 'image/jpeg';
   const isMysql = (process.env.DB_TYPE || 'sqlite') === 'mysql';
 
-  if (isMysql) {
-    await db.execute(
-      `INSERT INTO generation_reference_assets (generation_id, asset_index, mime_type, body, created_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE mime_type = VALUES(mime_type), body = VALUES(body)`,
-      [generationId, index, safeMime, buffer, now]
-    );
-  } else {
-    await db.execute(
-      `INSERT OR REPLACE INTO generation_reference_assets (generation_id, asset_index, mime_type, body, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [generationId, index, safeMime, buffer, now]
-    );
-  }
+  const upsert = isMysql
+    ? 'ON DUPLICATE KEY UPDATE mime_type = VALUES(mime_type), body = VALUES(body)'
+    : 'ON CONFLICT (generation_id, asset_index) DO UPDATE SET mime_type = excluded.mime_type, body = excluded.body';
+  await db.execute(
+    `INSERT INTO generation_reference_assets (generation_id, asset_index, mime_type, body, created_at)
+     VALUES (?, ?, ?, ?, ?) ${upsert}`,
+    [generationId, index, safeMime, buffer, now]
+  );
 
   return databaseReferencePointer(index);
 }

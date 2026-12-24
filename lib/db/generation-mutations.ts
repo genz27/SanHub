@@ -1,4 +1,5 @@
 import type { Generation } from '@/types';
+import { isPostgres } from '../db-adapter';
 import { cache, CacheKeys, invalidateUserCache } from '../cache';
 import { getAdapter } from './connection';
 import { invalidateGenerationLookups } from './generation-cache';
@@ -96,17 +97,23 @@ export async function updateGenerationProgress(id: string, progress: number): Pr
   const db = getAdapter();
   const safeProgress = Math.max(0, Math.min(100, Number(progress) || 0));
 
-  const [result] = await db.execute(
-    `UPDATE generations
+  // Cast the JSON value before comparing it. Text ordering would let 9 replace 80.
+  const sql = isPostgres()
+    ? `UPDATE generations
+       SET params = jsonb_set(COALESCE(NULLIF(params, ''), '{}')::jsonb,
+                              '{progress}', to_jsonb(CAST(? AS numeric)))::text,
+           updated_at = ?
+       WHERE id = ? AND status = 'processing'
+         AND COALESCE(NULLIF(NULLIF(params, '')::json ->> 'progress', '')::numeric, 0) < ?`
+    : `UPDATE generations
      SET params = COALESCE(
            JSON_SET(COALESCE(NULLIF(params, ''), '{}'), '$.progress', ?),
            params
          ),
          updated_at = ?
      WHERE id = ? AND status = 'processing'
-       AND COALESCE(JSON_EXTRACT(params, '$.progress'), 0) < ?`,
-    [safeProgress, Date.now(), id, safeProgress]
-  );
+       AND COALESCE(JSON_EXTRACT(params, '$.progress'), 0) < ?`;
+  const [result] = await db.execute(sql, [safeProgress, Date.now(), id, safeProgress]);
 
   if ((result as { affectedRows: number }).affectedRows) invalidateGenerationLookups([id]);
 }

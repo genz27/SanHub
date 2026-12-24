@@ -12,7 +12,7 @@ export async function getUserByEmail(email: string): Promise<User | null> {
   const db = getAdapter();
 
   const [rows] = await db.execute(
-    'SELECT id, email, password, name, role, balance, disabled FROM users WHERE email = ?',
+    'SELECT id, email, password, name, role, balance, disabled FROM users WHERE LOWER(email) = LOWER(?)',
     [email]
   );
 

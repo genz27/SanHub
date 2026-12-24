@@ -3,11 +3,12 @@ import { MAX_STORED_REFERENCE_IMAGES } from '@/lib/media-input';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { streamProtectedMedia } from '@/lib/protected-media';
+import { getUserById } from '@/lib/db/user-session';
 import { byteRange, streamMediaFile } from '@/lib/media-stream';
 import { getGenerationMedia } from '@/lib/db/generation-lookup-reads';
 
-const MEDIA_CACHE_CONTROL = 'private, max-age=31536000, immutable';
-const MEDIA_REDIRECT_CACHE_CONTROL = 'private, max-age=3600';
+const MEDIA_CACHE_CONTROL = 'private, no-cache, must-revalidate';
 const UNCACHED_RESPONSE_HEADERS = { 'Cache-Control': 'no-store' };
 
 function uncachedResponse(body: string, status: number): NextResponse {
@@ -17,40 +18,25 @@ function uncachedResponse(body: string, status: number): NextResponse {
   });
 }
 
-// 媒体文件服务端点
-// 支持多种存储方式：
-// 1. 本地文件 (file:xxx.png)
-// 2. 外部 URL (http/https)
-// 3. Base64 data URL (data:image/png;base64,xxx)
-// 4. Sora /content 端点 (需要 API Key 认证)
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionPromise = getServerSession(authOptions);
+    const session = await getServerSession(authOptions);
+    if (!session?.user?.id) return uncachedResponse('Unauthorized', 401);
     const { id } = await params;
-    const [session, generation] = await Promise.all([
-      sessionPromise,
-      getGenerationMedia(id),
-    ]);
-    if (!session?.user) {
-      return uncachedResponse('Unauthorized', 401);
-    }
-
-    if (!generation) {
-      return uncachedResponse('Not Found', 404);
-    }
-
-    const isOwner = generation.userId === session.user.id;
-    const isAdmin = session.user.role === 'admin' || session.user.role === 'moderator';
-    if (!isOwner && !isAdmin) {
-      return uncachedResponse('Forbidden', 403);
-    }
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return uncachedResponse('Not Found', 404);
+    const [user, generation] = await Promise.all([getUserById(session.user.id), getGenerationMedia(id)]);
+    if (!user || user.disabled) return uncachedResponse('Unauthorized', 401);
+    if (!generation) return uncachedResponse('Not Found', 404);
+    if (generation.userId !== user.id && user.role !== 'admin') return uncachedResponse('Forbidden', 403);
 
     const inputRaw = request.nextUrl.searchParams.get('input');
     if (inputRaw !== null) {
+      if (!/^\d+$/.test(inputRaw)) return uncachedResponse('Not Found', 404);
       const index = Number(inputRaw);
       if (!Number.isInteger(index) || index < 0 || index >= MAX_STORED_REFERENCE_IMAGES) {
         return uncachedResponse('Not Found', 404);
@@ -74,88 +60,21 @@ export async function GET(
       return uncachedResponse('No Content', 204);
     }
 
-    const needsSoraContent =
-      Boolean(videoId) || (resultUrl.includes('/v1/videos/') && resultUrl.includes('/content'));
-    const soraApiPromise = needsSoraContent ? import('@/lib/sora-content') : null;
-    const videoProxyPromise = generation.type.includes('video')
-      ? import('@/lib/video-proxy')
-      : null;
+    if (resultUrl.startsWith('file:')) return streamMediaFile(request, resultUrl, id);
 
-    if (videoId) {
+    const contentId = resultUrl.match(/\/v1\/videos\/([^/]+)\/content/);
+    if (contentId || (videoId && !/^(?:https?:|data:|\/cache\/s3\?)/.test(resultUrl))) {
       try {
-        const { getVideoContentUrl } = await soraApiPromise!;
-        const actualUrl = await getVideoContentUrl(videoId, videoChannelId);
-        console.log('[Media API] Sora content URL resolved by videoId:', actualUrl?.substring(0, 80));
-        resultUrl = actualUrl;
-      } catch (error) {
-        console.error('[Media API] Failed to resolve videoId content URL:', error);
+        const { getVideoContentUrl } = await import('@/lib/sora-content');
+        resultUrl = await getVideoContentUrl(videoId || contentId![1], videoChannelId);
+      } catch {
+        if (contentId) return uncachedResponse('Video temporarily unavailable', 502);
       }
     }
-    
-    // 检查是否是 Sora /content 端点 URL（需要 API Key 认证）
-    if (resultUrl.includes('/v1/videos/') && resultUrl.includes('/content')) {
-      // 从 URL 中提取 video ID
-      const match = resultUrl.match(/\/v1\/videos\/([^/]+)\/content/);
-      if (match) {
-        const resolvedVideoId = match[1];
-        try {
-          const { getVideoContentUrl } = await (soraApiPromise ?? import('@/lib/sora-content'));
-          const actualUrl = await getVideoContentUrl(resolvedVideoId, videoChannelId);
-          console.log('[Media API] Sora content URL resolved:', actualUrl?.substring(0, 80));
-          resultUrl = actualUrl;
-        } catch (error) {
-          console.error('[Media API] Failed to get Sora content URL:', error);
-          return uncachedResponse('Failed to get video URL', 502);
-        }
-      }
-    }
-    
-    // 1. 本地文件存储 (file:xxx.png)
-    if (resultUrl.startsWith('file:')) {
-      return streamMediaFile(request, resultUrl, id);
+    if (/^https?:\/\//.test(resultUrl) || resultUrl.startsWith('/cache/s3?')) {
+      return streamProtectedMedia(request, resultUrl, id, generation.type.includes('video'));
     }
 
-    if (resultUrl.startsWith('http://') || resultUrl.startsWith('https://')) {
-      const origin = new URL(request.url).origin;
-      let safeUrl: URL;
-      try {
-        const { resolveAndValidateUrl } = await import('@/lib/safe-fetch');
-        safeUrl = await resolveAndValidateUrl(resultUrl, { origin });
-      } catch (error) {
-        console.error('[Media API] Blocked external URL:', error);
-        return uncachedResponse('Invalid media URL', 400);
-      }
-      // 对于视频，优先应用视频加速域名，再重定向（避免代理大文件）
-      if (videoProxyPromise) {
-        try {
-          const { applyVideoProxy } = await videoProxyPromise;
-          const proxied = await applyVideoProxy(safeUrl.toString());
-          return createRedirectResponse(proxied);
-        } catch {
-          return createRedirectResponse(safeUrl.toString());
-        }
-      }
-
-      // Canvas / fetch 不能跟随到 R2：公开桶没有 CORS。按需同源代理字节。
-      if (request.nextUrl.searchParams.get('proxy') === '1') {
-        try {
-          const { fetchExternalBuffer } = await import('@/lib/safe-fetch');
-          const { buffer, contentType } = await fetchExternalBuffer(safeUrl.toString(), {
-            origin,
-            maxBytes: 15 * 1024 * 1024,
-            timeoutMs: 30_000,
-          });
-          const mimeType = contentType.split(';')[0]?.trim() || 'image/png';
-          return createMediaResponse(request, buffer, mimeType, id);
-        } catch (error) {
-          console.error('[Media API] Failed to proxy media:', error);
-          return uncachedResponse('Failed to load media', 502);
-        }
-      }
-
-      return createRedirectResponse(safeUrl.toString());
-    }
-    
     // 3. Base64 data URL
     const match = resultUrl.match(/^data:([^;]+);base64,(.+)$/);
     
@@ -167,7 +86,8 @@ export async function GET(
     const base64Data = match[2];
     const buffer = Buffer.from(base64Data, 'base64');
     
-    return createMediaResponse(request, buffer, mimeType, id);
+    return createMediaResponse(request, buffer, mimeType, id,
+      request.nextUrl.searchParams.get('download') === '1' ? 'sanhub-' + id : undefined);
   } catch (error) {
     console.error('[Media API] Error:', error);
     return uncachedResponse('Internal Server Error', 500);
@@ -193,7 +113,7 @@ async function serveReferenceInput(
   index: number,
   storedUrl: string | undefined,
   downloadName?: string
-): Promise<NextResponse> {
+): Promise<Response> {
   const cacheKey = `${generationId}-ref-${index}`;
 
   if (storedUrl?.startsWith('db:')) {
@@ -222,8 +142,7 @@ async function serveStoredImage(
   storedUrl: string,
   cacheKey: string,
   downloadName?: string
-): Promise<NextResponse> {
-  const origin = new URL(request.url).origin;
+): Promise<Response> {
 
   if (storedUrl.startsWith('file:')) {
     const { readMediaFile } = await import('@/lib/media-read');
@@ -234,21 +153,8 @@ async function serveStoredImage(
     return createMediaResponse(request, file.buffer, file.mimeType, cacheKey, downloadName);
   }
 
-  if (storedUrl.startsWith('http://') || storedUrl.startsWith('https://')) {
-    try {
-      const { fetchExternalBuffer, resolveAndValidateUrl } = await import('@/lib/safe-fetch');
-      const safeUrl = await resolveAndValidateUrl(storedUrl, { origin });
-      const { buffer, contentType } = await fetchExternalBuffer(safeUrl.toString(), {
-        origin,
-        maxBytes: 15 * 1024 * 1024,
-        timeoutMs: 30_000,
-      });
-      const mimeType = contentType.split(';')[0]?.trim() || 'image/png';
-      return createMediaResponse(request, buffer, mimeType, cacheKey, downloadName);
-    } catch (error) {
-      console.error('[Media API] Failed to load reference image:', error);
-      return uncachedResponse('Failed to load media', 502);
-    }
+  if (/^https?:\/\//.test(storedUrl) || storedUrl.startsWith('/cache/s3?')) {
+    return streamProtectedMedia(request, storedUrl, cacheKey, false);
   }
 
   const match = storedUrl.match(/^data:([^;]+);base64,(.+)$/);
@@ -262,13 +168,6 @@ async function serveStoredImage(
     cacheKey,
     downloadName
   );
-}
-
-function createRedirectResponse(url: string): NextResponse {
-  const response = NextResponse.redirect(url, 302);
-  response.headers.set('Cache-Control', MEDIA_REDIRECT_CACHE_CONTROL);
-  response.headers.set('Vary', 'Cookie');
-  return response;
 }
 
 function buildMediaETag(cacheKey: string, contentLength: number, contentType: string): string {
@@ -292,6 +191,9 @@ function createMediaResponse(
   cacheKey: string,
   downloadName?: string
 ): NextResponse {
+  if (!/^(?:image\/(?:png|webp|gif|bmp|avif|jpe?g)|video\/(?:mp4|webm|quicktime))$/i.test(contentType)) {
+    return uncachedResponse('Unsupported media', 415);
+  }
   const etag = buildMediaETag(cacheKey, buffer.length, contentType);
   const extension = contentType.split('/')[1]?.split('+')[0] || 'bin';
 
@@ -301,6 +203,7 @@ function createMediaResponse(
     ETag: etag,
     'X-Content-Type-Options': 'nosniff',
     'Vary': 'Cookie',
+    'Cross-Origin-Resource-Policy': 'same-origin',
     ...(downloadName
       ? { 'Content-Disposition': `attachment; filename="${downloadName}.${extension}"` }
       : {}),

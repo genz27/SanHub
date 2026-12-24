@@ -24,12 +24,17 @@ export async function streamMediaFile(request: Request, identifier: string, id: 
   };
   const extension = path.extname(file).toLowerCase();
   const etag = '"' + encodeURIComponent(id) + '-' + stat.size + '-' + Math.round(stat.mtimeMs) + '"';
+  const query = new URL(request.url).searchParams;
+  if (query.get('preview') === '1') {
+    const { localPreview } = await import('./media-preview');
+    return localPreview(file, etag);
+  }
   const headers = new Headers({
     'Content-Type': mimeTypes[extension] || 'application/octet-stream',
-    'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=31536000, immutable',
+    'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
     ETag: etag, Vary: 'Cookie', 'X-Content-Type-Options': 'nosniff',
   });
-  if (new URL(request.url).searchParams.get('download') === '1') {
+  if (query.get('download') === '1') {
     headers.set('Content-Disposition', 'attachment; filename="sanhub-' + encodeURIComponent(id) + extension + '"');
   }
   const validators = request.headers.get('if-none-match')?.split(',').map(item => item.trim());
@@ -42,6 +47,7 @@ export async function streamMediaFile(request: Request, identifier: string, id: 
   }
   if (range) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${stat.size}`);
   headers.set('Content-Length', String(range ? range.end - range.start + 1 : stat.size));
-  const stream = createReadStream(file, range || {});
+  if (request.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers });
+  const stream = createReadStream(file, { ...range, signal: request.signal });
   return new Response(Readable.toWeb(stream) as ReadableStream, { status: range ? 206 : 200, headers });
 }

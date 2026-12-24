@@ -1,6 +1,5 @@
 import { getSoraConfig } from './sora-config';
 import {
-  applyProxiedVideoUrl,
   fetchWithRetry,
   parseVideoUrl,
   soraUndiciFetch,
@@ -36,7 +35,7 @@ export async function getVideoContentUrl(videoId: string, channelId?: string): P
     logDebug('[Sora API v5] /content redirect location:', location?.substring(0, 100));
     if (location) {
       const rawUrl = parseVideoUrl(location);
-      return applyProxiedVideoUrl(rawUrl);
+      return rawUrl;
     }
   }
 
@@ -47,7 +46,7 @@ export async function getVideoContentUrl(videoId: string, channelId?: string): P
       logDebug('[Sora API v5] /content JSON response:', JSON.stringify(data).substring(0, 200));
       if (data?.url) {
         const rawUrl = parseVideoUrl(data.url);
-        return applyProxiedVideoUrl(rawUrl);
+        return rawUrl;
       }
     }
   }

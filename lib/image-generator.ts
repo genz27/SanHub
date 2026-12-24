@@ -29,7 +29,7 @@ export async function generateImage(request: ImageGenerateRequest, resolved?: Co
   const { model, channel, effectiveApiKey: apiKey } = config;
   const id = model.apiModel;
   const target = resolveImageTarget(id, model.resolutions, request.aspectRatio, request.imageSize);
-  const size = normalizePixelSize(target.size) || normalizePixelSize(request.size);
+  const size = request.size === 'auto' ? 'auto' : normalizePixelSize(request.size) || normalizePixelSize(target.size);
   const { costPerGeneration: cost } = model;
 
   const api = nativeApi({ ...channel, baseUrl, apiKey }, 'image');
