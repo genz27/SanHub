@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from '@/components/ui/toaster';
+import { GalleryVideo } from '@/components/ui/video-playback';
 import { formatDate } from '@/lib/utils';
 import type { Generation } from '@/types';
 import { displayPromptTitle } from '@/lib/region-edit-document';
@@ -167,14 +168,10 @@ export function FullscreenViewer({
         onClick={(event) => event.stopPropagation()}
       >
         {isVideo ? (
-          <video
+          <GalleryVideo
             src={gen.resultUrl}
             className={`max-w-full max-h-full w-auto h-auto ${isFullscreen ? '' : 'rounded-xl border border-border/70'} object-contain`}
-            controls
-            autoPlay
-            loop
-            playsInline
-            preload="metadata"
+            mode="detail"
           />
         ) : (
           <img

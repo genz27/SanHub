@@ -12,6 +12,7 @@ import {
   Video,
 } from 'lucide-react';
 import { MediaPreview } from '@/components/ui/media-preview';
+import { useVideoHover } from '@/components/ui/video-playback';
 import type { Generation } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { isVideoGenerationType } from '@/lib/generation-reference';
@@ -59,9 +60,7 @@ const GenerationCard = memo(function GenerationCard({
   onDelete,
 }: GenerationCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [playing, setPlaying] = useState(false);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(false);
-  const shouldLoadMedia = hasRequestedMedia;
 
   useEffect(() => {
     if (hasRequestedMedia) return;
@@ -96,6 +95,8 @@ const GenerationCard = memo(function GenerationCard({
   }, [selectMode, gen, onSelect, onView]);
 
   const isVideo = isVideoGenerationType(gen.type);
+  const { playing, stop, handlers } = useVideoHover(isVideo && !selectMode);
+  const shouldLoadMedia = hasRequestedMedia || playing;
 
   return (
     <div
@@ -106,15 +107,14 @@ const GenerationCard = memo(function GenerationCard({
           : 'border-border/50 hover:border-sky-500/25'
       }`}
       onClick={handleClick}
-      onMouseEnter={() => { if (isVideo && !selectMode) setPlaying(true); }}
-      onMouseLeave={() => setPlaying(false)}
+      {...handlers}
     >
       <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
         <span className="absolute top-1 left-1 z-10 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[9px] font-medium border border-emerald-500/20">
           已完成
         </span>
 
-        {shouldLoadMedia && <MediaPreview item={gen} title={displayPromptTitle(gen.prompt)} play={playing && !selectMode} />}
+        {shouldLoadMedia && <MediaPreview item={gen} title={displayPromptTitle(gen.prompt)} play={playing} onStop={stop} />}
         {isVideo && !playing && (
           <div className="absolute inset-0 grid place-items-center bg-black/15">
             <Play className="h-8 w-8 rounded-full border border-white/20 bg-black/40 p-2.5 text-white" />

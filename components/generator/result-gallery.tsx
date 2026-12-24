@@ -16,6 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MediaPreview } from '@/components/ui/media-preview';
+import { useVideoHover } from '@/components/ui/video-playback';
 import type { Generation } from '@/types';
 import { toast } from '@/components/ui/toaster';
 import { displayPromptTitle } from '@/lib/region-edit-document';
@@ -102,16 +103,14 @@ const GenerationResultCard = memo(function GenerationResultCard({
   hasRegionDraft,
 }: GenerationResultCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const hover = useRef<ReturnType<typeof setTimeout>>();
   const [ratio, setRatio] = useState(() => {
     const [w, h] = (generation.params.aspectRatio || '').split(/[:x]/).map(Number);
     return w > 0 && h > 0 ? w / h : isVideoGeneration(generation) ? 16 / 9 : 1;
   });
-  useEffect(() => () => clearTimeout(hover.current), []);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(!deferMedia);
-  const shouldLoadMedia = hasRequestedMedia;
   const isVideo = isVideoGeneration(generation);
+  const { playing, stop, handlers } = useVideoHover(isVideo);
+  const shouldLoadMedia = hasRequestedMedia || playing;
   const openTitle = isVideo ? '打开视频地址' : '打开图片地址';
 
   useEffect(() => {
@@ -148,26 +147,15 @@ const GenerationResultCard = memo(function GenerationResultCard({
     onSelect(generation);
   }, [generation, onSelect]);
 
-  const handleMouseEnter = useCallback(() => {
-    setHasRequestedMedia(true);
-    clearTimeout(hover.current);
-    hover.current = setTimeout(() => setPlaying(true), 180);
-  }, []);
-  const handleMouseLeave = useCallback(() => {
-    clearTimeout(hover.current);
-    setPlaying(false);
-  }, []);
-
   return (
     <div
       ref={cardRef}
       className="result-tile group relative cursor-pointer overflow-hidden rounded-lg border border-white/10 bg-white/[.025] transition-colors hover:border-white/50"
-      style={{ ...CARD_CONTAIN_STYLE, aspectRatio: ratio }}
-      onMouseEnter={isVideo ? handleMouseEnter : undefined}
-      onMouseLeave={isVideo ? handleMouseLeave : undefined}
+      style={{ ...CARD_CONTAIN_STYLE, '--tile-ratio': ratio } as CSSProperties}
+      {...handlers}
     >
       {shouldLoadMedia && <MediaPreview item={generation} title={displayPromptTitle(generation.prompt)}
-        play={playing} onRatio={setRatio} />}
+        play={playing} onStop={stop} onRatio={setRatio} />}
       <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-1 text-[10px] tabular-nums text-white/90 group-hover:opacity-0">
         #{index + 1}
       </span>
