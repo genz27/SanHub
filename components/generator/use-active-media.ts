@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { readApiJson } from '@/lib/client-network';
 import type { GenerationFeedKind, PendingGenerationTask } from '@/lib/generation-state';
 
 // One request per visible page, irrespective of the number of active jobs.
@@ -24,11 +25,9 @@ export function useActiveMedia(
       if (reading || document.hidden || controller.signal.aborted) return;
       reading = true;
       try {
-        const response = await fetch('/api/user/tasks?limit=200&kind=' + kind, {
-          cache: 'no-store', signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(String(response.status));
-        const { data }: { data: PendingGenerationTask[] } = await response.json();
+        const { data } = await readApiJson<{ data: PendingGenerationTask[] }>(
+          '/api/user/tasks?limit=200&kind=' + kind, { signal: controller.signal, timeoutMs: 12000 }
+        );
         if (controller.signal.aborted) return;
         const current = new Set(data.map(task => task.id));
         if (expected.some(id => !current.has(id))) {
@@ -50,10 +49,12 @@ export function useActiveMedia(
     }
     timer = setTimeout(poll, delay);
     document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('online', visibility);
     return () => {
       controller.abort();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('online', visibility);
     };
   }, [ids, kind]);
 }

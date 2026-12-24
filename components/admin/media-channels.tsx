@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { readApiJson } from '@/lib/client-network';
 import { Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { CustomSelect } from '@/components/ui/select-custom';
@@ -24,6 +25,7 @@ function report(error: unknown) {
 }
 
 async function request<T>(url: string, method = 'GET', body?: object): Promise<T> {
+  if (method === 'GET') return (await readApiJson<{ data: T }>(url)).data;
   const response = await fetch(url, {
     method, cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },

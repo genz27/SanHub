@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { Film, ImageIcon, Loader2, Sparkles } from 'lucide-react';
-import { fetchGenerationSubmit } from '@/lib/generation-submit';
+import { submissionIntent, submitStudioGeneration, type SubmissionIntent } from '@/lib/generation-submit';
 import { buildReusableImageReferenceFromId } from '@/lib/generation-reference';
 import { resolveImageTarget, type ResolutionMap } from '@/lib/image-target';
 import {
@@ -90,7 +90,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const [size, setSize] = useState(selected?.defaultSize);
   const [quality, setQuality] = useState('');
   const [keep, setKeep] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'submitting' | 'checking'>('idle');
+  const unconfirmed = useRef<SubmissionIntent>();
   const [reading, setReading] = useState(false);
   const locked = useRef(false);
   const { data: session } = useSession();
@@ -147,7 +148,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
     icon: m.kind === 'image' ? <ImageIcon size={16} /> : <Film size={16} />,
     label: (m.kind === 'image' ? '图片' : '视频') + ' · ' + m.name, description: m.description || providers[m.provider]?.label, highlight: m.highlight,
   })), [models]);
-  const busy = submitting || reading;
+  const busy = phase !== 'idle' || reading;
 
   function clearMedia() {
     images.replace([]);
@@ -233,19 +234,23 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
     if (!validPixels) return toast({ title: '请检查像素尺寸与宽高比' });
     const uploads = images.items.map(item => item.file);
     if (!checkMedia(uploads, clips.items)) return;
+    if (navigator.onLine === false) return toast({ title: '网络已断开，输入已保留', description: '请在联网后提交。' });
     locked.current = true;
-    setSubmitting(true);
+    setPhase('submitting');
     try {
-      const fields = {
+      const options = {
         modelId: selected.id, prompt: prompt.trim(), aspectRatio: actualRatio,
         duration: tier?.value, resolution: resolution || undefined, imageSize: custom || auto ? undefined : size,
         size: custom ? requestedPixels : auto ? 'auto' : undefined,
         quality: quality || undefined, referenceImageUrl: reference?.sourceUrl,
         referenceVideoId: referenceVideoId || undefined,
         expectedImageCount: String(imageCount), expectedVideoCount: String(clipCount),
-        clientRequestId: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
       };
-      let body: BodyInit;
+      const userId = session?.user?.id;
+      const intent = submissionIntent(unconfirmed.current, JSON.stringify([userId, selected.kind, options]),
+        [...uploads, ...clips.items.map(clip => clip.file)]);
+      const fields = { ...options, clientRequestId: intent.id };
+      let body: string | FormData;
       if (clips.items.length || uploads.length) {
         const form = new FormData();
         for (const [key, value] of Object.entries(fields)) if (value != null) form.set(key, value);
@@ -255,14 +260,17 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       } else {
         body = JSON.stringify(fields);
       }
-      const response = await fetchGenerationSubmit('/api/generate/' + (video ? 'sora' : 'image'), {
-        method: 'POST', headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : undefined, body,
-      });
-      if (response.status === 413) throw new Error('上传请求过大，请减小素材体积');
-      const payload = await response.json();
-      if (!response.ok || !payload.data?.id) throw new Error(payload.error || '提交失败');
-      onSubmit({ id: payload.data.id, prompt, type: payload.data.type, model: selected.apiModel,
-        createdAt: Date.now(), status: 'pending' });
+      const result = await submitStudioGeneration(selected.kind, body, intent.id, userId, () => setPhase('checking'));
+      if (!result) {
+        unconfirmed.current = intent;
+        toast({ title: '暂未确认提交结果', description: '输入已保留。请先查看生成结果，原样重试会沿用本次请求编号。' });
+        return;
+      }
+      unconfirmed.current = undefined;
+      const failed = result.status === 'failed' || result.status === 'cancelled';
+      onSubmit({ id: result.id, prompt, type: result.type, model: selected.apiModel,
+        createdAt: Date.now(), status: failed ? 'failed' : 'pending', errorMessage: result.errorMessage });
+      if (failed) throw new Error(result.errorMessage || '任务未完成，请查看生成结果');
       if (!keep) {
         setPrompt('');
         clearMedia();
@@ -273,7 +281,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       toast({ title: error instanceof Error ? error.message : '提交失败', variant: 'destructive' });
     } finally {
       locked.current = false;
-      setSubmitting(false);
+      setPhase('idle');
     }
   }
 
@@ -402,7 +410,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
           <button type="button" onClick={() => void submit()} disabled={!selected || busy || incompatible || !!sourceError || !validPixels || (video && !tier)}
             className="ml-auto inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-foreground px-5 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            {submitting ? '提交中...' : reading ? '读取中...' : '立即生成'}
+            {phase === 'checking' ? '正在核对…' : phase === 'submitting' ? '提交中...' : reading ? '读取中...' : '立即生成'}
           </button>
         </div>
       </fieldset>)}
