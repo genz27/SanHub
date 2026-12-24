@@ -1,101 +1,98 @@
 import Link from 'next/link';
-import { ArrowRight } from 'lucide-react';
+import { ArrowUpRight, Image as ImageIcon, Video } from 'lucide-react';
 import { getPublicSiteConfig } from '@/lib/site-config';
+import { DEFAULT_SITE_TAGLINE } from '@/lib/site-copy';
+import styles from './home.module.css';
 
-const CAPABILITIES = [
-  { label: '图像生成', hint: 'Image' },
-  { label: '视频生成', hint: 'Video' },
-] as const;
+// Batch the strands into two paths. Only their enclosing layers move.
+function strands(count: number, curve: (t: number) => string) {
+  return Array.from({ length: count }, (_, i) => curve(i / (count - 1))).join('');
+}
+
+const ribbon = strands(44, (t) => {
+  const p = Math.round(400 * t) / 4;
+  return `M-140 ${254 + 4 * p}C${126 + p} ${-42 + 6 * p} ${288 - p} ${830 + p} ${798 - 2 * p} ${708 - p}
+    S${1174 + p} ${42 + 6 * p} 1580 ${288 + 3 * p}`;
+});
+
+const veil = strands(23, (t) => {
+  const p = Math.round(400 * t) / 4;
+  return `M-140 ${512 - 3 * p}C${160 + p} ${844 - 4 * p} ${438 - p} ${530 + 3 * p} 858 ${682 + p}
+    S1250 ${634 - 5 * p} 1580 ${496 - 3 * p}`;
+});
+
+function FlowLines() {
+  return (
+    <div aria-hidden="true" className={styles.lines}>
+      <svg viewBox="0 0 1440 800" preserveAspectRatio="none" fill="none">
+        <defs>
+          <linearGradient id="silk">
+            <stop stopColor="white" stopOpacity=".24" />
+            <stop offset=".18" stopColor="white" stopOpacity=".65" />
+            <stop offset=".42" stopColor="white" stopOpacity=".14" />
+            <stop offset=".56" stopColor="white" stopOpacity=".38" />
+            <stop offset=".74" stopColor="white" stopOpacity=".18" />
+            <stop offset=".89" stopColor="white" stopOpacity=".7" />
+            <stop offset="1" stopColor="white" stopOpacity=".15" />
+          </linearGradient>
+        </defs>
+        <path d={ribbon} stroke="url(#silk)" strokeWidth=".85" />
+      </svg>
+      <svg viewBox="0 0 1440 800" preserveAspectRatio="none" fill="none">
+        <path d={veil} stroke="white" strokeWidth=".75" strokeOpacity=".2" />
+      </svg>
+    </div>
+  );
+}
 
 export default async function LandingPage() {
-  const siteConfig = await getPublicSiteConfig();
+  const site = await getPublicSiteConfig();
 
   return (
-    <div className="relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
-
-      <header className="relative z-10 h-14 border-b border-white/[0.06] bg-background/40 px-6 backdrop-blur-xl">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between">
-          <Link href="/" className="text-sm font-medium tracking-tight">
-            {siteConfig.siteName}
-          </Link>
-          <div className="flex items-center gap-3">
-            <Link href="/login" className="text-sm text-muted-foreground hover:text-foreground">
-              登录
-            </Link>
-            <Link
-              href="/register"
-              className="inline-flex h-8 items-center rounded-md bg-foreground px-3 text-sm font-medium text-background hover:opacity-90"
-            >
-              开始
-            </Link>
-          </div>
-        </div>
+    <div className={styles.page}>
+      <FlowLines />
+      <header className={styles.header}>
+        <Link href="/" className={styles.brand}>
+          <svg aria-hidden="true" viewBox="0 0 36 36" width="34" height="34" fill="none">
+            <path
+              d="M3 16C11 16 12 4 21 4h12M3 22C16 22 14 10 25 10h8M3 28h8c11 0 9-12 22-12M3 34h12c9 0 10-12 18-12"
+              stroke="currentColor" strokeWidth="3.2" strokeLinecap="round"
+            />
+          </svg>
+          {site.siteName}
+        </Link>
+        <Link href="/login" className={styles.login}>
+          登录 <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
+        </Link>
       </header>
 
-      <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute left-1/2 top-[42%] h-[26rem] w-[46rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.14),transparent_68%)] blur-3xl"
-        />
-        <p className="relative mb-6 inline-flex items-center gap-2 text-xs uppercase tracking-[0.22em] text-muted-foreground">
-          <span className="relative flex h-1.5 w-1.5">
-            <span className="absolute inset-0 rounded-full bg-foreground/70 motion-safe:animate-ping" />
-            <span className="relative h-1.5 w-1.5 rounded-full bg-foreground" />
-          </span>
-          AI Creation Platform
-        </p>
-        <h1 className="relative max-w-5xl text-5xl font-semibold leading-[1.05] tracking-tighter text-foreground sm:text-6xl md:text-7xl">
-          {siteConfig.siteTagline}
-        </h1>
-        <p className="mt-6 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-          {siteConfig.siteSubDescription}
-        </p>
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-          <Link
-            href="/register"
-            className="inline-flex h-10 items-center gap-1.5 rounded-md bg-foreground px-5 text-sm font-medium text-background shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_12px_40px_rgba(255,255,255,0.08)] hover:opacity-90"
-          >
-            开始创作
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-          <Link
-            href="/login"
-            className="inline-flex h-10 items-center rounded-md border border-white/10 bg-white/[0.03] px-5 text-sm text-foreground backdrop-blur-sm hover:bg-white/[0.06]"
-          >
-            登录
-          </Link>
+      <main className={styles.hero}>
+        <div className={styles.media}>
+          <ImageIcon size={15} strokeWidth={1.4} aria-hidden="true" />
+          图像生成
+          <span aria-hidden="true" />
+          <Video size={16} strokeWidth={1.4} aria-hidden="true" />
+          视频生成
         </div>
-        <ul className="mt-14 flex flex-wrap items-center justify-center gap-2">
-          {CAPABILITIES.map((item) => (
-            <li
-              key={item.hint}
-              className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-muted-foreground backdrop-blur-sm"
-            >
-              <span className="font-medium text-foreground/85">{item.label}</span>
-              <span className="font-mono text-[10px] uppercase tracking-wider text-foreground/30">
-                {item.hint}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <h1>
+          {site.siteTagline === DEFAULT_SITE_TAGLINE ? (
+            <>Let Imagination <em>Come Alive</em></>
+          ) : site.siteTagline}
+        </h1>
+        <p>{site.siteSubDescription}</p>
+        <Link href={site.registerEnabled ? '/register' : '/create'} className={styles.start}>
+          开始创作
+          <span><ArrowUpRight size={18} strokeWidth={1.8} aria-hidden="true" /></span>
+        </Link>
       </main>
 
-      <footer className="relative z-10 border-t border-white/[0.06] bg-background/30 px-6 py-5 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 text-xs text-muted-foreground sm:flex-row">
-          <p>
-            {siteConfig.copyright} · {siteConfig.poweredBy}
-          </p>
-          <div className="flex items-center gap-3">
-            <a
-              href="https://github.com/genz27/sanhub"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-foreground"
-            >
-              GitHub
-            </a>
-            <span>{siteConfig.contactEmail}</span>
-          </div>
+      <footer className={styles.footer}>
+        <p>{site.copyright} · {site.poweredBy}</p>
+        <div>
+          <a href="https://github.com/genz27/sanhub" target="_blank" rel="noopener noreferrer">
+            GitHub <ArrowUpRight aria-hidden="true" size={13} strokeWidth={1.6} />
+          </a>
+          <span>{site.contactEmail}</span>
         </div>
       </footer>
     </div>

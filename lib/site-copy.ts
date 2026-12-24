@@ -1,10 +1,10 @@
-export const DEFAULT_SITE_NAME = 'SANHUB';
+export const DEFAULT_SITE_NAME = 'SanHub';
 export const DEFAULT_SITE_TAGLINE = 'Let Imagination Come Alive';
-export const DEFAULT_SITE_DESCRIPTION = '「SANHUB」是专为 AI 创作打造的一站式平台';
+export const DEFAULT_SITE_DESCRIPTION = '「SanHub」是专为 AI 创作打造的一站式平台';
 export const DEFAULT_SITE_SUB_DESCRIPTION =
   '输入提示词或添加参考图，生成图片与视频。';
 export const DEFAULT_CONTACT_EMAIL = 'support@sanhub.com';
-export const DEFAULT_COPYRIGHT = 'Copyright © 2026 SANHUB';
+export const DEFAULT_COPYRIGHT = 'Copyright © 2026 SanHub';
 export const DEFAULT_POWERED_BY = 'Powered by SanHub';
 
 const LEGACY_SITE_COPY = new Set([
@@ -16,5 +16,7 @@ const LEGACY_SITE_COPY = new Set([
 export function resolveSiteCopy(value: string | undefined | null, fallback: string): string {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   if (!trimmed || LEGACY_SITE_COPY.has(trimmed)) return fallback;
+  if (trimmed === fallback.replace('SanHub', 'SANHUB')) return fallback;
+  if (fallback === DEFAULT_COPYRIGHT && trimmed === 'Copyright © 2025 SANHUB') return fallback;
   return trimmed;
 }

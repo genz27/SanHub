@@ -14,6 +14,7 @@ import {
 
 // Extended config that includes runtime settings
 export interface ExtendedSiteConfig extends SiteConfig {
+  registerEnabled: boolean;
   defaultBalance: number;
   squareEnabled: boolean;
   gachaEnabled: boolean;
@@ -32,6 +33,7 @@ const defaultSiteConfig: ExtendedSiteConfig = {
   contactEmail: DEFAULT_CONTACT_EMAIL,
   copyright: DEFAULT_COPYRIGHT,
   poweredBy: DEFAULT_POWERED_BY,
+  registerEnabled: true,
   defaultBalance: 100,
   squareEnabled: false,
   gachaEnabled: false,

@@ -1,0 +1,229 @@
+.page {
+  --ease: cubic-bezier(.22, .72, .22, 1);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding-inline: clamp(24px, 6vw, 128px);
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 42%, #161616 0, #090909 42%, #030303 78%);
+  color: #fafafa;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse 48% 41% at 50% 44%, transparent 34%, #000 100%);
+}
+
+.lines svg {
+  position: absolute;
+  width: 108%;
+  height: 100%;
+  left: -4%;
+}
+
+.lines svg + svg {
+  opacity: .68;
+}
+
+.header,
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 30px;
+}
+
+.brand,
+.login,
+.media,
+.start,
+.footer div,
+.footer a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.brand {
+  gap: 10px;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -.055em;
+}
+
+.brand svg {
+  width: 29px;
+  height: 29px;
+  flex-shrink: 0;
+}
+
+.login {
+  gap: 8px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 4%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
+  padding: 10px 19px;
+  font-size: 14px;
+  transition: background .35s var(--ease);
+}
+
+.login:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+.hero {
+  margin: auto;
+  padding: 55px 0 110px;
+  width: min(100%, 1050px);
+  text-align: center;
+}
+
+.media {
+  gap: 9px;
+  color: #c3c3c3;
+  font-size: 12px;
+  letter-spacing: .14em;
+}
+
+.media span {
+  width: 1px;
+  height: 11px;
+  transform: skew(-20deg);
+  background: #676767;
+  margin: 0 10px;
+}
+
+.hero h1 {
+  margin: 27px auto 25px;
+  font-size: clamp(38px, 7.1vw, 116px);
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -.066em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.hero em {
+  display: block;
+  font: italic 1.08em/1.04 Georgia, 'Times New Roman', serif;
+  letter-spacing: -.06em;
+  word-spacing: .075em;
+  padding: 0 .08em .05em 0;
+  color: #e1e1e1;
+}
+
+.hero p {
+  max-width: 34em;
+  margin-inline: auto;
+  color: #bcbcbc;
+  font-size: 15px;
+  line-height: 1.85;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.start {
+  margin-top: 34px;
+  gap: 22px;
+  padding: 6px 6px 6px 25px;
+  border-radius: 999px;
+  background: white;
+  color: #090909;
+  font-size: 15px;
+  font-weight: 600;
+  transition: transform .4s var(--ease);
+}
+
+.start span {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 50%;
+  background: #101010;
+  color: white;
+}
+
+.start svg,
+.login svg {
+  transition: transform .4s var(--ease);
+}
+
+.start:hover svg,
+.login:hover svg {
+  transform: translate(2px, -2px);
+}
+
+.start:active {
+  transform: scale(.97);
+}
+
+.footer {
+  font-size: 12px;
+  color: #969696;
+  overflow-wrap: anywhere;
+}
+
+.footer div {
+  gap: 24px;
+}
+
+.footer a {
+  gap: 4px;
+  color: #ccc;
+  transition: color .35s var(--ease);
+}
+
+.footer a:hover {
+  color: white;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lines svg {
+    animation: tide 20s cubic-bezier(.45, 0, .55, 1) infinite alternate;
+  }
+
+  .lines svg + svg {
+    animation-duration: 26s;
+    animation-direction: alternate-reverse;
+  }
+
+  .hero {
+    animation: enter .72s var(--ease);
+  }
+}
+
+@keyframes tide {
+  from { transform: translate(-3%, -1%) scaleY(.96); }
+  to { transform: translate(3%, 2%) scaleY(1.04); }
+}
+
+@keyframes enter {
+  from { opacity: .25; transform: translateY(10px); }
+}
+
+@media (max-width: 720px) {
+  .header { padding-block: 22px; }
+  .brand { font-size: 21px; }
+  .login { padding: 9px 16px; }
+  .hero { padding-block: 70px 110px; }
+  .hero h1 { margin-block: 24px 18px; font-size: clamp(34px, 11.7vw, 70px); }
+  .hero p { font-size: 14px; max-width: 25em; }
+  .lines {
+    inset: 21% -15% 5%;
+    mask-image: linear-gradient(transparent 25%, #000 70%, transparent 98%);
+  }
+  .lines path { stroke-width: 1; }
+  .footer { flex-direction: column; font-size: 11px; gap: 8px; padding-block: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page a,
+  .page a svg { transition: none; }
+}
