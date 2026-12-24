@@ -1,16 +1,13 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { signIn, useSession } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
+import { useState, useCallback } from 'react';
+import { signIn } from 'next-auth/react';
 import Link from 'next/link';
 import { Loader2, ArrowUpRight } from 'lucide-react';
 import { Captcha } from '@/components/ui/captcha';
 import { useSiteConfig } from '@/components/providers/site-config-provider';
 
 export default function LoginPage() {
-  const router = useRouter();
-  const { data: session, status, update } = useSession();
   const siteConfig = useSiteConfig();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,44 +16,15 @@ export default function LoginPage() {
   const [captchaKey, setCaptchaKey] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [loginSuccess, setLoginSuccess] = useState(false);
-  const redirectingRef = useRef(false);
-
-  // 已登录用户自动跳转
-  useEffect(() => {
-    if ((status === 'authenticated' && session) || loginSuccess) {
-      if (redirectingRef.current) return;
-      redirectingRef.current = true;
-      router.replace('/create');
-    }
-  }, [status, session, loginSuccess, router]);
 
   const handleCaptchaChange = useCallback((id: string, code: string) => {
     setCaptchaId(id);
     setCaptchaCode(code);
   }, []);
 
-  // 如果正在检查登录状态，显示加载中
-  if (status === 'loading') {
-    return (
-      <div className="min-h-52 flex items-center justify-center">
-        <div className="text-foreground/50">加载中...</div>
-      </div>
-    );
-  }
-
-  // 已登录则不渲染登录表单（等待跳转）
-  if (status === 'authenticated') {
-    return (
-      <div className="min-h-52 flex items-center justify-center">
-        <div className="text-foreground/50">正在跳转...</div>
-      </div>
-    );
-  }
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading || loginSuccess) return;
+    if (loading) return;
     setError('');
 
     // 验证码检查
@@ -88,23 +56,23 @@ export default function LoginPage() {
         email,
         password,
         redirect: false,
+        callbackUrl: '/create',
       });
 
-      if (result?.error) {
-        setError(result.error);
-        handleCaptchaChange('', '');
-        setCaptchaKey(k => k + 1);
-      } else if (result?.ok) {
-        // Refresh session to ensure it's established before redirect
-        await update();
-        setLoginSuccess(true);
+      if (result?.ok && !result.error) {
+        // Discard any anonymous redirect cached by the Next.js router.
+        window.location.replace('/create');
+        return;
       }
+
+      setError(result?.error || '登录失败，请重试');
+      handleCaptchaChange('', '');
+      setCaptchaKey(k => k + 1);
     } catch {
       setError('登录失败，请重试');
       setCaptchaKey(k => k + 1);
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   };
 
   return (
