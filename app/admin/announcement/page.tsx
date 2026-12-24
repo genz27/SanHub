@@ -85,7 +85,7 @@ export default function AnnouncementPage() {
   };
 
   const saveConfig = async () => {
-    if (!config) return;
+    if (!config || saving) return;
     setSaving(true);
 
     try {
@@ -125,7 +125,7 @@ export default function AnnouncementPage() {
   if (!config) {
     return (
       <div className="text-center text-foreground/50 py-12">
-        加载配置失败
+        <button className="app-secondary" onClick={() => void loadConfig()}>加载配置失败，点击重试</button>
       </div>
     );
   }
@@ -161,7 +161,7 @@ export default function AnnouncementPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extralight text-foreground">公告管理</h1>
+          <div className="app-heading"><h1>公告管理</h1><em>Announcements</em></div>
           <p className="text-foreground/50 mt-1 font-light text-sm sm:text-base">
             发布系统公告，支持 HTML 格式，并提供可直接套用的模板。
           </p>
@@ -169,34 +169,34 @@ export default function AnnouncementPage() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowPreview(!showPreview)}
-            className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-card/70 text-foreground rounded-lg font-medium hover:bg-card/80 transition-colors text-sm sm:text-base"
+            className="app-secondary"
           >
             {showPreview ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            <span className="hidden sm:inline">{showPreview ? '返回编辑' : '预览公告'}</span>
+            <span>{showPreview ? '返回编辑' : '预览公告'}</span>
           </button>
           <button
             onClick={saveConfig}
             disabled={saving}
-            className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-foreground text-background rounded-lg font-medium hover:bg-foreground/90 transition-colors disabled:opacity-50 text-sm sm:text-base"
+            className="app-primary"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            <span className="hidden sm:inline">保存</span>
+            <span>保存</span>
           </button>
         </div>
       </div>
 
-      <div className="bg-card/60 border border-border/70 rounded-xl overflow-hidden">
+      <div className="app-panel overflow-hidden">
         <div className="p-4 border-b border-border/70 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-yellow-500/20 rounded-lg flex items-center justify-center">
-              <Megaphone className="w-4 h-4 text-yellow-400" />
+            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">
+              <Megaphone className="w-4 h-4 text-white" />
             </div>
             <div>
               <h2 className="font-medium text-foreground">系统公告</h2>
               <p className="text-xs text-foreground/40 mt-0.5">建议先选模板，再微调标题、时间、影响范围和链接。</p>
             </div>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex shrink-0 items-center gap-2 cursor-pointer">
             <span className="text-sm text-foreground/50">启用公告</span>
             <div
               onClick={() => updateAnnouncement({ enabled: !config.announcement.enabled })}

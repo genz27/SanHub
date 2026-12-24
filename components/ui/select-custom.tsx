@@ -43,8 +43,8 @@ export function CustomSelect({
       >
         <SelectPrimitive.Value placeholder={placeholder}>
           {selectedOption && (
-            <div className="flex flex-col items-start text-left leading-tight">
-              <span className={cn("font-medium block truncate", selectedOption.highlight && "text-foreground")}>
+            <div className="min-w-0 flex flex-col items-start text-left leading-tight">
+              <span className={cn("max-w-full font-medium block truncate", selectedOption.highlight && "text-foreground")}>
                 {selectedOption.label}
               </span>
             </div>
@@ -57,7 +57,7 @@ export function CustomSelect({
 
       <SelectPrimitive.Portal>
         <SelectPrimitive.Content
-          className="relative z-50 min-w-[8rem] overflow-hidden rounded-lg border border-border/70 bg-card/95 text-foreground shadow-xl backdrop-blur-md animate-in fade-in-0 zoom-in-95"
+          className="relative z-50 min-w-[8rem] max-w-[calc(100vw-2rem)] max-h-[var(--radix-select-content-available-height)] overflow-hidden rounded-lg border border-border/70 bg-card/95 text-foreground shadow-xl backdrop-blur-md animate-in fade-in-0 zoom-in-95"
           position="popper"
           sideOffset={5}
         >
@@ -67,7 +67,7 @@ export function CustomSelect({
                 key={option.value}
                 value={option.value}
                 className={cn(
-                  "relative flex flex-col w-full cursor-default select-none rounded-md py-2 pl-3 pr-9 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+                  "relative flex break-all flex-col w-full cursor-pointer select-none rounded-md py-2 pl-3 pr-9 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
                   option.highlight && "bg-accent focus:bg-accent"
                 )}
               >

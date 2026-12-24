@@ -99,14 +99,14 @@ const GenerationCard = memo(function GenerationCard({
   return (
     <div
       ref={cardRef}
-      className={`w-full flex gap-4 p-4 bg-card/25 hover:bg-card/35 border rounded-2xl transition-all duration-300 relative group cursor-pointer ${
+      className={`w-full flex gap-2 p-2.5 sm:gap-4 sm:p-4 bg-card/25 hover:bg-card/35 border rounded-2xl transition-all duration-300 relative group cursor-pointer ${
         isSelected
           ? 'border-sky-500 ring-1 ring-sky-500/30 bg-sky-500/5 shadow-[0_0_15px_rgba(14,165,233,0.15)]'
           : 'border-border/50 hover:border-sky-500/25'
       }`}
       onClick={handleClick}
     >
-      <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
+      <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
         <span className="absolute top-1 left-1 z-10 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[9px] font-medium border border-emerald-500/20">
           已完成
         </span>
@@ -176,7 +176,7 @@ const GenerationCard = memo(function GenerationCard({
         </div>
 
         {!selectMode && (
-          <div className="mt-3 flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-1 sm:gap-2" onClick={(e) => e.stopPropagation()}>
             <button
               onClick={() => onDownload(gen.resultUrl, gen.id, gen.type)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-card/50 hover:bg-card border border-border hover:border-border/80 text-[11px] font-medium rounded-lg text-foreground/80 hover:text-foreground transition-all shadow-sm"
@@ -202,13 +202,6 @@ const GenerationCard = memo(function GenerationCard({
         )}
       </div>
 
-      {!selectMode && (
-        <div className="absolute right-4 top-4 opacity-0 group-hover:opacity-100 transition-all hidden sm:block" onClick={(e) => e.stopPropagation()}>
-          <button className="p-1.5 hover:bg-card rounded-lg text-foreground/40 hover:text-foreground/80 transition-colors">
-            <span className="text-sm font-bold block leading-none">···</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 });
@@ -226,7 +219,7 @@ function PendingTaskCard({
 
   return (
     <div className="w-full flex flex-col sm:flex-row gap-4 p-4 bg-card/20 border border-sky-500/20 hover:border-sky-500/30 rounded-2xl transition-all duration-300 relative group">
-      <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
+      <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
         <span className="absolute top-1 left-1 z-10 px-2 py-0.5 rounded bg-sky-500/20 text-sky-400 text-[9px] font-medium border border-sky-500/20">
           生成中
         </span>

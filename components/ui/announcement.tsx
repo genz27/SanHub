@@ -47,7 +47,7 @@ export function AnnouncementBanner() {
   if (!announcement || dismissed) return null;
 
   return (
-    <div className="border border-border rounded-lg p-4 mb-6 bg-card">
+    <div className="app-panel mx-auto max-w-7xl p-4 mb-4 break-words">
       <div className="flex items-start gap-3">
         <div className="w-8 h-8 bg-accent rounded-md flex items-center justify-center shrink-0">
           <Megaphone className="w-4 h-4 text-foreground" />
@@ -60,7 +60,7 @@ export function AnnouncementBanner() {
           />
         </div>
         <button
-          onClick={handleDismiss}
+          aria-label="关闭公告" onClick={handleDismiss}
           className="p-1 text-foreground/40 hover:text-foreground/70 transition-colors shrink-0"
         >
           <X className="w-4 h-4" />

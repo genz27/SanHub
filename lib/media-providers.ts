@@ -1,3 +1,4 @@
+import { videoReferenceLimits } from './video-references';
 import type { ChannelType, VideoChannelType } from '@/types';
 
 export type MediaKind = 'image' | 'video';
@@ -101,7 +102,7 @@ export function imageDefaults(type: string, apiModel: string) {
   const wide = google || type === 'xai';
   return {
     features: {
-      textToImage: true, imageToImage: edits, multipleImages: false,
+      textToImage: true, imageToImage: edits, multipleImages: google || type === 'meta' || (edits && type === 'openai-compatible' && apiModel.startsWith('gpt-image-')),
       imageSize: imageSizes.length > 0, matting: false, upscale: false,
     },
     aspectRatios: wide ? ['1:1', '16:9', '9:16', '4:3', '3:4'] : ['1:1', '3:2', '2:3'],
@@ -118,7 +119,7 @@ export function videoDefaults(type: string, apiModel: string) {
     : apiModel.startsWith('veo-') ? [4, 6, 8] : [4, 6, 8, 10, 12, 15];
   const ratios = type === 'meta' ? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] : ['16:9', '9:16'];
   return {
-    features: { textToVideo: true, imageToVideo: true, videoToVideo: false, supportStyles: false },
+    features: { textToVideo: true, imageToVideo: true, videoToVideo: videoReferenceLimits(type, apiModel).videos > 0, supportStyles: false },
     aspectRatios: ratios.map(value => ({ value, label: value })),
     durations: seconds.map(n => ({ value: n + 's', label: n + 's', cost: 100 })),
     defaultAspectRatio: ratios[0], defaultDuration: '8s',

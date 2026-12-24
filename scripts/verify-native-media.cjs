@@ -288,6 +288,27 @@ test('SQLite duplicate admission and terminal-only deletion preserve ownership a
   assert.ok(await getGenerationStatus(active));
 });
 
+test('history search and sort cover unloaded pages, isolate accounts and keep the default cache separate', async () => {
+  await ensureDatabase();
+  const { getUserGenerations } = require('../lib/db/generation-list-reads');
+  const userId = randomUUID();
+  const create = (prompt, owner = userId) => saveGeneration({
+    userId: owner, prompt, type: 'gemini-image', cost: 0, status: 'completed', resultUrl: 'file:test',
+    params: { model: 'Demo', modelName: 'Fixture' }, balancePrecharged: false,
+  }, false);
+  const first = await create('Alpha %');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const last = await create('Beta');
+  await create('Alpha %', randomUUID());
+  const list = opts => getUserGenerations(userId, 1, 0, { status: 'completed', ...opts });
+  assert.equal((await list({}))[0].id, last.id);
+  assert.equal((await list({ oldest: true }))[0].id, first.id);
+  assert.equal((await list({ query: 'ALPHA %' }))[0].id, first.id);
+  assert.equal((await list({ query: 'fixture' }))[0].id, last.id);
+  assert.equal((await list({ query: 'missing' })).length, 0);
+  assert.equal((await list({}))[0].id, last.id);
+});
+
 test('SQLite: concurrent debit, rollback, monotonic progress, exactly one refund and daily limit', async () => {
   await ensureDatabase();
   const db = getAdapter();
@@ -346,4 +367,58 @@ test('no default PicUI upload without credentials and video range validation', (
   assert.deepEqual(byteRange('bytes=-2', 100), { start:98, end:99 });
   assert.equal(byteRange('bytes=80-2', 100), false);
   assert.equal(byteRange('bytes=200-', 100), false);
+});
+
+test('video references follow the selected native protocol and preserve media order', async t => {
+  const clip = { mimeType: 'video/mp4', data: 'Y2xpcA==' };
+  const output = { status: 'completed', steps: [{ type: 'model_output',
+    content: [{ type: 'video', data: 'YQ==', mime_type: 'video/mp4' }] }] };
+  const calls = fixture(t, { id: 'job', status: 'completed' }, new Response('movie'), output, output,
+    { request_id: 'edit' }, { status: 'done', video: { url: 'https://cdn.invalid/output.mp4' } });
+  const generate = (type, model, files) => generateNativeVideo({
+    prompt: 'test', duration: '8s', files, referenceVideos: [clip],
+  }, undefined, config(type, model, 'video'));
+  await generate('meta', 'muse-video-2.0', [reference, reference]);
+  assert.deepEqual(calls[0].body.reference_videos, [{ video_url: 'data:video/mp4;base64,Y2xpcA==' }]);
+  assert.equal(calls[0].body.reference_images.length, 2);
+  for (const type of ['gemini', 'vertex']) {
+    await generate(type, 'gemini-omni-1.2-flash', [reference]);
+    const { body } = calls.at(-1);
+    assert.deepEqual(body.input.map(part => part.type), ['image', 'video', 'text']);
+    assert.deepEqual(body.input[1], { type: 'video', mime_type: 'video/mp4', data: clip.data });
+    assert.equal(body.generation_config.video_config.task, 'reference_to_video');
+  }
+  await generate('xai', 'grok-imagine-video', []);
+  assert.equal(calls[4].url, address + '/v1/videos/edits');
+  assert.deepEqual(calls[4].body, {
+    model: 'grok-imagine-video', prompt: 'test', video: { url: 'data:video/mp4;base64,Y2xpcA==' },
+  });
+  await assert.rejects(generate('xai', 'grok-imagine-video', [reference]), /Unsupported video references/);
+  await assert.rejects(generate('openai-video', 'custom', []), /Unsupported video references/);
+  await assert.rejects(generate('vertex', 'veo-3.1-generate-001', []), /Unsupported video references/);
+  assert.equal(calls.length, 6);
+});
+
+test('video duration, tier, multipart limits and malformed media are checked before dispatch', async () => {
+  const { videoReferenceLimits, referenceError, editTier } = require('../lib/video-references');
+  const { videoSubmission, readVideo } = require('../lib/video-upload');
+  const meta = videoReferenceLimits('meta', 'muse-video-2.0');
+  assert.equal(referenceError(meta, 2, [4, 5], 2048), undefined);
+  assert.match(referenceError(meta, 1, [20, 11], 2048), /Total/);
+  assert.match(referenceError(meta, 0, [1], 0), /duration/);
+  assert.match(referenceError(meta, 0, [10], meta.maxBytes + 1), /too large/);
+  const google = videoReferenceLimits('vertex', 'gemini-omni-1.2-flash', '12s');
+  assert.match(referenceError(google, 1, [2, 3], 256), /Too many/);
+  assert.equal(editTier([{value:'10s'}, {value:'4s'}, {value:'8s'}], 7).value, '8s');
+  assert.equal(editTier([{value:'4s'}], 6), undefined);
+  const body = new FormData();
+  body.append('referenceVideos', new Blob(['broken'], {type:'video/mp4'}), 'clip.mp4');
+  body.append('files', new Blob(['a'], {type:'image/png'}), 'img.png');
+  const upload = await videoSubmission(new Request(address, { method: 'POST', body }));
+  assert.equal(upload.videos.length, 1);
+  assert.deepEqual(upload.data.files, [reference]);
+  await assert.rejects(readVideo(upload.videos[0], meta), /Invalid video/);
+  await assert.rejects(videoSubmission(new Request(address, {
+    method: 'POST', body: JSON.stringify({ referenceVideos: [] }),
+  })), /multipart/);
 });

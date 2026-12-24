@@ -116,14 +116,19 @@ export async function waitForMedia(read: () => Promise<string | undefined>) {
 }
 
 export async function googleInteraction(
-  api: NativeApi, model: string, prompt: string, images: Image[], format: { type: MediaKind } & Record<string, unknown>
+  api: NativeApi, model: string, prompt: string, images: Image[],
+  format: { type: MediaKind } & Record<string, unknown>, videos: Image[] = []
 ) {
   const url = api.base.replace('/v1/projects/', '/v1beta1/projects/') + '/interactions';
   const input = [
-    { type: 'text', text: prompt },
     ...images.map(image => ({ type: 'image', mime_type: image.mimeType, data: imageBytes(image) })),
+    ...videos.map(video => ({ type: 'video', mime_type: video.mimeType, data: imageBytes(video) })),
+    { type: 'text', text: prompt },
   ];
-  const job = await api.json(url, { model, input, response_format: format });
+  const job = await api.json(url, {
+    model, input, response_format: format,
+    generation_config: videos.length ? { video_config: { task: 'reference_to_video' } } : undefined,
+  });
   let first = true;
   return waitForMedia(async () => {
     const data = first ? job : await api.json(url + '/' + encodeURIComponent(job.id));

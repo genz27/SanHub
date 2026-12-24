@@ -19,6 +19,8 @@ export type UserGenerationStatusFilter =
 export interface GetUserGenerationsOptions {
   kind?: UserGenerationKindFilter;
   status?: UserGenerationStatusFilter;
+  query?: string;
+  oldest?: boolean;
 }
 
 function appendGenerationKindFilter(
@@ -59,6 +61,15 @@ async function loadUserGenerations(
 
   appendGenerationKindFilter(options.kind, whereClauses);
 
+  const query = options.query?.trim().slice(0, 128);
+  if (query) {
+    whereClauses.push(`(INSTR(LOWER(prompt), LOWER(?)) > 0
+      OR INSTR(LOWER(JSON_UNQUOTE(JSON_EXTRACT(params, '$.model'))), LOWER(?)) > 0
+      OR INSTR(LOWER(JSON_UNQUOTE(JSON_EXTRACT(params, '$.modelName'))), LOWER(?)) > 0)`);
+    values.push(query, query, query);
+  }
+  const direction = options.oldest ? 'ASC' : 'DESC';
+
   switch (options.status) {
     case 'active':
       whereClauses.push("status IN ('pending', 'processing')");
@@ -90,7 +101,7 @@ async function loadUserGenerations(
       !isSettledGenerationList(options.status),
       options.kind !== 'image',
       !isSettledGenerationList(options.status)
-    )} FROM generations WHERE ${whereClauses.join(' AND ')} ORDER BY created_at DESC LIMIT ${safeLimit} OFFSET ${safeOffset}`,
+    )} FROM generations WHERE ${whereClauses.join(' AND ')} ORDER BY created_at ${direction}, id ${direction} LIMIT ${safeLimit} OFFSET ${safeOffset}`,
     values
   );
 
@@ -108,7 +119,7 @@ export async function getUserGenerations(
   const kind = options.kind || 'all';
   const status = options.status || 'all';
 
-  if (!CACHEABLE_GENERATION_STATUSES.has(status)) {
+  if (options.query || options.oldest || !CACHEABLE_GENERATION_STATUSES.has(status)) {
     return loadUserGenerations(userId, safeLimit, safeOffset, options);
   }
 

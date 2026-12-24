@@ -103,6 +103,8 @@ export interface GenerationParams {
   referenceImages?: string[]; // stored media URLs; clients receive /api/media/:id?input=n
   loras?: string | Record<string, number>; // Z-Image LoRA 配置
   channel?: 'modelscope' | 'gitee'; // Z-Image 渠道
+  videoCount?: number;
+  referenceDigest?: string;
   imageCount?: number; // 参考图数量
   videoId?: string;
   videoChannelId?: string;
@@ -503,6 +505,7 @@ export interface SoraGenerateRequest {
   videoConfigObject?: VideoConfigObject;
   video_config?: VideoConfigObject;
   files?: { mimeType: string; data: string }[];
+  referenceVideos?: { mimeType: string; data: string }[];
   referenceImageUrl?: string;
   style_id?: string; // 风格: festive, retro, news, selfie, handheld, anime, comic, golden, vintage
   remix_target_id?: string; // Remix 视频 ID

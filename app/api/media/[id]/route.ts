@@ -1,3 +1,4 @@
+import { MAX_STORED_REFERENCE_IMAGES } from '@/lib/media-input';
 /* eslint-disable no-console */
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -51,7 +52,7 @@ export async function GET(
     const inputRaw = request.nextUrl.searchParams.get('input');
     if (inputRaw !== null) {
       const index = Number(inputRaw);
-      if (!Number.isInteger(index) || index < 0 || index > 9) {
+      if (!Number.isInteger(index) || index < 0 || index >= MAX_STORED_REFERENCE_IMAGES) {
         return uncachedResponse('Not Found', 404);
       }
       return serveReferenceInput(

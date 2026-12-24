@@ -4,9 +4,8 @@ import { useState, useCallback, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Loader2, ArrowRight, Gift, Sparkles } from 'lucide-react';
+import { Loader2, ArrowUpRight, Gift } from 'lucide-react';
 import { Captcha } from '@/components/ui/captcha';
-import { AnimatedBackground } from '@/components/ui/animated-background';
 import { useSiteConfig } from '@/components/providers/site-config-provider';
 
 export default function RegisterPage() {
@@ -17,6 +16,7 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [captchaKey, setCaptchaKey] = useState(0);
   const [captchaId, setCaptchaId] = useState('');
   const [captchaCode, setCaptchaCode] = useState('');
   const [error, setError] = useState('');
@@ -40,7 +40,7 @@ export default function RegisterPage() {
   // 如果正在检查登录状态，显示加载中
   if (status === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="min-h-52 flex items-center justify-center">
         <div className="text-foreground/50">加载中...</div>
       </div>
     );
@@ -49,7 +49,7 @@ export default function RegisterPage() {
   // 已登录则不渲染注册表单（等待跳转）
   if (status === 'authenticated') {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="min-h-52 flex items-center justify-center">
         <div className="text-foreground/50">正在跳转...</div>
       </div>
     );
@@ -57,6 +57,7 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || !siteConfig.registerEnabled) return;
     setError('');
 
     if (password !== confirmPassword) {
@@ -88,6 +89,7 @@ export default function RegisterPage() {
       const captchaData = await captchaRes.json();
       if (!captchaData.success) {
         setError('验证码错误');
+        setCaptchaKey(key => key + 1);
         handleCaptchaChange('', '');
         return;
       }
@@ -106,125 +108,113 @@ export default function RegisterPage() {
 
       router.push('/login?registered=true');
     } catch (err) {
+      setCaptchaKey(key => key + 1);
+      handleCaptchaChange('', '');
       setError(err instanceof Error ? err.message : '注册失败，请重试');
     } finally {
       setLoading(false);
     }
   };
 
+  if (!siteConfig.registerEnabled) {
+    return (
+      <div className="space-y-5">
+        <h1>暂未开放注册</h1>
+        <p className="app-muted">已有账号可以直接登录。</p>
+        <Link href="/login" className="app-primary app-submit">登录<ArrowUpRight /></Link>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen flex flex-col relative overflow-hidden text-foreground">
-      {/* 动态背景 */}
-      <AnimatedBackground variant="auth" />
-      
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col items-center justify-center px-6 py-12 relative z-10">
-        <div className="w-full max-w-sm space-y-6">
-          {/* Logo */}
-          <div className="text-center space-y-4 animate-rise">
-            <Link href="/" className="inline-block group">
-              <div className="flex items-center justify-center gap-2 mb-2">
-                <div className="w-8 h-8 bg-foreground text-background rounded-md flex items-center justify-center">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-              </div>
-              <h1 className="text-2xl font-semibold tracking-tight">{siteConfig.siteName}</h1>
-            </Link>
-            <p className="text-foreground/40 text-sm">创建账号，开启创作之旅</p>
-          </div>
-
-          {/* Bonus hint */}
-          <div className="flex items-center justify-center gap-2 py-2 px-4 border border-border rounded-md mx-auto w-fit">
-            <Gift className="w-4 h-4 text-muted-foreground" />
-            <span className="text-sm text-muted-foreground">新用户赠送 <span className="text-foreground font-medium">{defaultBalance}</span> 积分</span>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs text-foreground/50 uppercase tracking-wider">昵称</label>
-              <input
-                type="text"
-                placeholder="您的昵称"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                className="w-full px-4 py-3 bg-input/70 border border-border/70 rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-foreground/50 uppercase tracking-wider">邮箱</label>
-              <input
-                type="email"
-                placeholder="your@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="w-full px-4 py-3 bg-input/70 border border-border/70 rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-foreground/50 uppercase tracking-wider">密码</label>
-              <input
-                type="password"
-                placeholder="至少 6 个字符"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="w-full px-4 py-3 bg-input/70 border border-border/70 rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-foreground/50 uppercase tracking-wider">确认密码</label>
-              <input
-                type="password"
-                placeholder="再次输入密码"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-                className="w-full px-4 py-3 bg-input/70 border border-border/70 rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition-colors text-sm"
-              />
-            </div>
-
-            <Captcha onCaptchaChange={handleCaptchaChange} />
-
-            {error && (
-              <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-                <p className="text-sm text-red-300">{error}</p>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 px-6 py-2.5 bg-foreground text-background rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  注册中...
-                </>
-              ) : (
-                <>
-                  创建账号
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </form>
-
-          <div className="text-center text-sm">
-            <span className="text-foreground/40">已有账号？</span>{' '}
-            <Link href="/login" className="text-foreground/80 hover:text-foreground transition-colors">
-              立即登录
-            </Link>
-          </div>
+    <div className="space-y-5">
+      <header>
+        <h1>创建账号</h1>
+        {defaultBalance > 0 && (
+          <p className="app-muted mt-2 flex items-center gap-2">
+            <Gift size={15} />新用户赠送 {defaultBalance} 积分
+          </p>
+        )}
+      </header>
+      <form onSubmit={handleSubmit}>
+        <div className="space-y-1.5">
+          <label htmlFor="register-name" className="app-label">昵称</label>
+          <input id="register-name" autoComplete="nickname"
+            type="text"
+            placeholder="您的昵称"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            className="app-field"
+          />
         </div>
-      </main>
+        <div className="space-y-1.5">
+          <label htmlFor="register-email" className="app-label">邮箱</label>
+          <input id="register-email" autoComplete="email"
+            type="email"
+            placeholder="your@email.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            className="app-field"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="register-password" className="app-label">密码</label>
+          <input id="register-password" autoComplete="new-password"
+            type="password"
+            placeholder="至少 6 个字符"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            className="app-field"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="register-confirm" className="app-label">确认密码</label>
+          <input id="register-confirm" autoComplete="new-password"
+            type="password"
+            placeholder="再次输入密码"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            required
+            className="app-field"
+          />
+        </div>
 
-      {/* Footer */}
-      <footer className="relative z-10 py-6 text-center">
-        <p className="text-xs text-foreground/30">{siteConfig.copyright}</p>
-      </footer>
+        <Captcha key={captchaKey} onCaptchaChange={handleCaptchaChange} />
+
+        {error && (
+          <div role="alert" className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+            <p className="text-sm text-red-300">{error}</p>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="app-primary app-submit"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              注册中...
+            </>
+          ) : (
+            <>
+              创建账号
+              <ArrowUpRight className="w-4 h-4" />
+            </>
+          )}
+        </button>
+      </form>
+
+      <div className="text-center text-sm">
+        <span className="text-muted-foreground">已有账号？</span>{' '}
+        <Link href="/login" className="font-medium text-foreground underline-offset-4 hover:underline">
+          立即登录
+        </Link>
+      </div>
     </div>
   );
 }

@@ -1,0 +1,75 @@
+.lines {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse 48% 41% at 50% 44%, transparent 34%, #000 100%);
+}
+
+.lines svg {
+  position: absolute;
+  width: 108%;
+  height: 100%;
+  left: -4%;
+}
+
+.lines svg + svg {
+  opacity: .68;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lines svg {
+    animation: tide 20s cubic-bezier(.45, 0, .55, 1) infinite alternate;
+  }
+
+  .lines svg + svg {
+    animation-duration: 26s;
+    animation-direction: alternate-reverse;
+  }
+
+}
+
+@keyframes tide {
+  from { transform: translate(-3%, -1%) scaleY(.96); }
+  to { transform: translate(3%, 2%) scaleY(1.04); }
+}
+
+@media (max-width: 720px) {
+  .lines {
+    inset: 21% -15% 5%;
+    mask-image: linear-gradient(transparent 25%, #000 70%, transparent 98%);
+  }
+  .lines path { stroke-width: 1; }
+}
+
+.lines[data-flow="auth"] {
+  position: fixed;
+  inset: 0;
+  opacity: .74;
+  mask-image: linear-gradient(0deg, transparent, #000 14%, #000 50%, transparent 90%);
+}
+
+.lines[data-flow="app"] {
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(260px, 35vw, 480px);
+  opacity: .45;
+  mask-image: linear-gradient(0deg, transparent 2%, #000 75%);
+  overflow: hidden;
+}
+
+.lines[data-flow="app"] svg {
+  top: -44%;
+  height: 128%;
+  animation: none;
+}
+
+@media (max-width: 720px) {
+  .lines[data-flow="auth"] {
+    opacity: .46;
+  }
+
+  .lines[data-flow="app"] {
+    opacity: .35;
+  }
+}

@@ -1,5 +1,7 @@
 'use client';
 
+import { useListRequest } from '@/components/admin/admin-chrome';
+
 import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
@@ -98,7 +100,12 @@ export default function InvitesPage() {
     [latestBatch]
   );
 
+  const latest = useListRequest();
   const loadCodes = async (nextPage = 1, reset = false) => {
+    latest.current?.abort();
+    const controller = new AbortController();
+    latest.current = controller;
+    const { signal } = controller;
     try {
       if (reset) {
         setLoading(true);
@@ -111,8 +118,9 @@ export default function InvitesPage() {
       params.set('limit', String(INVITE_PAGE_SIZE));
       params.set('showUsed', String(showUsed));
 
-      const res = await fetch(`/api/admin/invites?${params.toString()}`);
+      const res = await fetch(`/api/admin/invites?${params.toString()}`, { signal });
       const data = (await res.json().catch(() => ({}))) as InviteListResponse & { error?: string };
+      if (signal.aborted) return;
       if (!res.ok) {
         throw new Error(data.error || '无法获取邀请码列表');
       }
@@ -121,14 +129,17 @@ export default function InvitesPage() {
       setPage(data.page || nextPage);
       setTotal(data.total || 0);
     } catch (err) {
+      if (signal.aborted) return;
       toast({
         title: '加载失败',
         description: err instanceof Error ? err.message : '无法获取邀请码列表',
         variant: 'destructive',
       });
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
   };
 
@@ -265,7 +276,7 @@ export default function InvitesPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div>
-          <h1 className="text-3xl font-light text-foreground">邀请码管理</h1>
+          <div className="app-heading"><h1>邀请码管理</h1><em>Invites</em></div>
           <p className="text-foreground/50 mt-1">
             {siteConfig.inviteEnabled
               ? siteConfig.inviteRewardEnabled
@@ -286,14 +297,14 @@ export default function InvitesPage() {
           </label>
           <button
             onClick={() => copyCodes(exportableCurrentCodes, '当前列表没有可复制内容', '已复制当前列表')}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-card/60 border border-border/70 text-foreground rounded-xl hover:bg-card/70 transition-all"
+            className="app-secondary"
           >
             <Copy className="w-4 h-4" />
             复制当前列表
           </button>
           <button
             onClick={() => exportCodes(exportableCurrentCodes, 'invite-list')}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-card/60 border border-border/70 text-foreground rounded-xl hover:bg-card/70 transition-all"
+            className="app-secondary"
           >
             <Download className="w-4 h-4" />
             导出当前列表
@@ -301,7 +312,7 @@ export default function InvitesPage() {
           <button
             onClick={() => setShowCreate(true)}
             disabled={!siteConfig.inviteEnabled}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-foreground text-background rounded-xl hover:bg-foreground/90 transition-all"
+            className="app-primary"
           >
             <Plus className="w-4 h-4" />
             批量创建邀请码
@@ -316,7 +327,7 @@ export default function InvitesPage() {
       )}
 
       {latestBatch && (
-        <div className="bg-card/60 border border-border/70 rounded-2xl p-5 space-y-4">
+        <div className="app-panel p-5 space-y-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <p className="text-sm text-foreground/50">最近创建结果</p>
@@ -354,7 +365,7 @@ export default function InvitesPage() {
         </div>
       )}
 
-      <div className="bg-card/60 border border-border/70 rounded-2xl p-5">
+      <div className="app-panel p-5">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center">
             <UserPlus className="w-5 h-5 text-sky-300" />
@@ -366,7 +377,7 @@ export default function InvitesPage() {
         </div>
       </div>
 
-      <div className="bg-card/60 border border-border/70 rounded-2xl overflow-hidden">
+      <div className="app-panel overflow-hidden">
         <div className="overflow-x-auto no-scrollbar">
           <table className="w-full min-w-[1120px]">
             <thead>
@@ -470,7 +481,7 @@ export default function InvitesPage() {
 
       {showCreate && (
         <div className="fixed inset-0 bg-background/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card/95 border border-border/70 rounded-2xl p-6 w-full max-w-md">
+          <div className="bg-card/95 border border-border/70 rounded-2xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto">
             <h2 className="text-xl font-semibold text-foreground mb-4">批量创建邀请码</h2>
 
             <div className="space-y-4">

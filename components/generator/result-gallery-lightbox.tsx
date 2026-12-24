@@ -1,6 +1,8 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Copy,
@@ -72,24 +74,35 @@ export function ResultGalleryLightbox({
   hasRegionDraft?: boolean;
   onRemoveGeneration?: (generation: Generation) => void;
 }) {
-  if (!selected && !selectedFailedTask) return null;
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    close.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  if ((!selected && !selectedFailedTask) || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <>
       {selected && (
         <div
-          className="fixed inset-0 z-50 bg-background/95 p-3 backdrop-blur-xl md:p-6"
+          className="fixed inset-0 z-[100] bg-background/95 p-3 md:p-6"
           onClick={onCloseSelected}
           role="dialog"
           aria-modal="true"
           aria-labelledby="generation-lightbox-title"
         >
           <div
-            className="mx-auto flex h-full max-h-[calc(100vh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/95 shadow-2xl md:max-h-[calc(100vh-3rem)] md:flex-row"
+            className="mx-auto flex h-full max-h-[calc(100dvh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/95 shadow-2xl md:max-h-[calc(100dvh-3rem)] md:flex-row"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3 md:px-5">
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/70 px-4 py-3 md:px-5">
                 <div className="min-w-0">
                   <h2
                     id="generation-lightbox-title"
@@ -102,6 +115,8 @@ export function ResultGalleryLightbox({
                   </p>
                 </div>
                 <button
+                  ref={close}
+                  aria-label="关闭预览"
                   onClick={onCloseSelected}
                   className="shrink-0 rounded-xl border border-border/70 bg-card/70 p-2 text-foreground/60 transition-colors hover:bg-card/90 hover:text-foreground"
                   title="关闭"
@@ -130,7 +145,7 @@ export function ResultGalleryLightbox({
               </div>
             </div>
 
-            <aside className="flex w-full shrink-0 flex-col border-t border-border/70 md:max-w-[380px] md:border-l md:border-t-0">
+            <aside className="flex min-h-0 max-h-[45%] w-full shrink-0 flex-col md:max-h-none border-t border-border/70 md:max-w-[380px] md:border-l md:border-t-0">
               <div className="flex-1 min-h-0 space-y-4 overflow-y-auto p-4 md:p-5">
                 <div className="space-y-3">
                   {onEditGeneration && !isVideoGeneration(selected) && (
@@ -323,7 +338,7 @@ export function ResultGalleryLightbox({
 
       {selectedFailedTask && (
         <div
-          className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={onCloseFailed}
           role="dialog"
           aria-modal="true"
@@ -384,6 +399,6 @@ export function ResultGalleryLightbox({
           </div>
         </div>
       )}
-    </>
+    </>, document.body
   );
 }

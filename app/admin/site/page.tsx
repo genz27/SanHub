@@ -51,7 +51,7 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-border/70 bg-card/60">
+    <div className="app-panel overflow-hidden">
       <div className="flex items-center gap-3 border-b border-border/70 p-4">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-card/80">
           <Icon className="h-4 w-4 text-foreground/70" />
@@ -66,18 +66,17 @@ function Card({
 function Switch({
   checked,
   onClick,
-  color,
 }: {
   checked: boolean;
   onClick: () => void;
-  color: string;
 }) {
   return (
     <button
       type="button"
+      aria-pressed={checked}
       onClick={onClick}
       className={`relative h-6 w-12 rounded-full transition-colors ${
-        checked ? color : 'bg-card/80'
+        checked ? 'bg-white/50' : 'bg-white/10'
       }`}
     >
       <span
@@ -138,13 +137,15 @@ function SiteConfigPageInner() {
         const data = await settingsRes.json();
         setConfig(data.data);
       }
+    } catch {
+      setConfig(null);
     } finally {
       setLoading(false);
     }
   }
 
   async function saveConfig() {
-    if (!config) return;
+    if (!config || saving) return;
     setSaving(true);
     try {
       const res = await fetch('/api/admin/settings', {
@@ -207,28 +208,28 @@ function SiteConfigPageInner() {
   }
 
   if (!config) {
-    return <div className="py-12 text-center text-foreground/50">加载配置失败</div>;
+    return <button className="app-secondary" onClick={() => void loadConfig()}>加载配置失败，点击重试</button>;
   }
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extralight text-foreground sm:text-3xl">网站配置</h1>
+          <div className="app-heading"><h1>网站配置</h1><em>Settings</em></div>
           <p className="mt-1 text-sm text-foreground/50">后台统一管理全局站点与上传配置。</p>
         </div>
         <button
           type="button"
           onClick={saveConfig}
           disabled={saving}
-          className="flex items-center gap-2 rounded-lg bg-foreground px-4 py-2 text-background disabled:opacity-50"
+          className="app-primary"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
           保存
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-border/70 pb-px">
+      <div className="flex w-fit flex-wrap gap-1 rounded-2xl border bg-card p-1">
         {SITE_TABS.map((item) => (
           <button
             key={item.id}
@@ -238,9 +239,9 @@ function SiteConfigPageInner() {
               params.set('tab', item.id);
               router.replace(`/admin/site?${params.toString()}`, { scroll: false });
             }}
-            className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
+            className={`rounded-xl px-3 py-2 text-sm transition-colors ${
               tab === item.id
-                ? 'bg-accent text-foreground'
+                ? 'bg-foreground text-background'
                 : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
             }`}
           >
@@ -352,7 +353,6 @@ function SiteConfigPageInner() {
                 },
               }))
             }
-            color="bg-emerald-500"
           />
         </div>
 
@@ -372,7 +372,6 @@ function SiteConfigPageInner() {
                 },
               }))
             }
-            color="bg-amber-500"
           />
         </div>
 
@@ -524,7 +523,6 @@ function SiteConfigPageInner() {
                       return { ...prev, imageStorage: { ...prev.imageStorage, buckets, defaultBucketId } };
                     })
                   }
-                  color="bg-purple-500"
                 />
                 <button
                   type="button"
@@ -628,7 +626,6 @@ function SiteConfigPageInner() {
                         },
                       }))
                     }
-                    color="bg-sky-500"
                   />
                 </div>
               </div>
@@ -656,7 +653,6 @@ function SiteConfigPageInner() {
                 },
               }))
             }
-            color="bg-red-500"
           />
         </div>
         <textarea
@@ -703,7 +699,6 @@ function SiteConfigPageInner() {
                 videoProxyEnabled: !prev.videoProxyEnabled,
               }))
             }
-            color="bg-purple-500"
           />
         </div>
         <input
@@ -802,11 +797,10 @@ function SiteConfigPageInner() {
                 registerEnabled: !prev.registerEnabled,
               }))
             }
-            color="bg-green-500"
           />
         </div>
         <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-card/60 px-4 py-3">
-          <Coins className="h-4 w-4 text-yellow-400" />
+          <Coins className="h-4 w-4 text-white" />
           <input
             type="number"
             min="0"

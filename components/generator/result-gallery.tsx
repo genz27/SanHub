@@ -356,7 +356,7 @@ export function ResultGallery({
     <>
       <div className="surface bg-card overflow-hidden flex flex-col h-full">
         {/* Header */}
-        <div className="p-4 sm:p-6 border-b border-border/70 shrink-0">
+        <div className="px-4 py-2.5 sm:p-6 border-b border-border/70 shrink-0">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-card/60 border border-border/70 rounded-xl flex items-center justify-center">
@@ -389,14 +389,14 @@ export function ResultGallery({
           </div>
         </div>
 
-        <div className="p-4 sm:p-6 flex-1 overflow-y-auto overscroll-contain min-h-0 [contain:layout_paint] [scrollbar-gutter:stable]">
+        <div className="p-2.5 sm:p-6 flex-1 overflow-y-auto overscroll-contain min-h-0 [contain:layout_paint] [scrollbar-gutter:stable]">
           {totalCount === 0 && failedTasks.length === 0 ? (
-            <div className="h-64 flex flex-col items-center justify-center border border-dashed border-border/70 rounded-xl">
-              <div className="w-16 h-16 bg-card/60 rounded-2xl flex items-center justify-center mb-4">
+            <div className="h-full min-h-20 max-h-64 flex flex-col items-center justify-center border border-dashed border-border/70 rounded-xl">
+              <div className="w-12 h-12 bg-card/60 rounded-2xl hidden sm:flex items-center justify-center mb-2">
                 <ImageIcon className="w-8 h-8 text-foreground/30" />
               </div>
               <p className="text-foreground/50">暂无生成结果</p>
-              <p className="text-foreground/30 text-sm mt-1">提交任务后，可在这里查看进度和下载作品</p>
+              <p className="text-foreground/50 text-center text-xs sm:text-sm mt-1">提交任务后，可在这里查看进度和下载作品</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
@@ -442,7 +442,7 @@ export function ResultGallery({
                   {/* 取消按钮 */}
                   {onRemoveTask && (
                     <button
-                      onClick={() => onRemoveTask(task.id)}
+                      aria-label="取消任务" onClick={() => onRemoveTask(task.id)}
                       className="absolute top-2 right-2 p-1.5 bg-background/70 border border-border/70 rounded-md hover:bg-red-500/40 transition-colors"
                     >
                       <X className="w-3 h-3 text-foreground" />

@@ -35,6 +35,7 @@ export function OptionChipGroup<T extends string = string>({
               key={option.value}
               type="button"
               disabled={disabled}
+              aria-pressed={selected}
               onClick={() => onChange(option.value)}
               className={cn(
                 'inline-flex h-7 items-center rounded-md border px-2 text-[11px] font-medium transition-colors',

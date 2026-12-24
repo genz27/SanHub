@@ -27,7 +27,7 @@ type ReferenceImageInputProps = {
   emptyLabel?: string;
   externalBadge?: string;
   listenForPaste?: boolean;
-  onAddFiles: (files: File[]) => void;
+  onAddFiles: (files: File[]) => boolean | number | void;
   onRemoveImage: (index: number) => void;
   onClearExternalReference?: () => void;
   onOpenSketch?: () => void;
@@ -121,7 +121,7 @@ export function ReferenceImageInput({
         return;
       }
 
-      onAddFiles(imageFiles);
+      if (onAddFiles(imageFiles) === false) return;
       setIsExpanded(true);
 
       if (source === 'paste') {
@@ -149,7 +149,7 @@ export function ReferenceImageInput({
           return;
         }
 
-        onAddFiles(files);
+        if (onAddFiles(files) === false) return;
         setIsExpanded(true);
         toast({
           title: '已读取剪切板图片',
@@ -346,7 +346,7 @@ export function ReferenceImageInput({
       )}
 
       {isExpanded && totalCount > 0 && (
-        <div className="absolute bottom-full left-0 z-[80] mb-3 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border/70 bg-card/95 p-3 shadow-2xl backdrop-blur">
+        <div className="absolute bottom-full left-0 z-[80] mb-3 w-[min(22rem,calc(100vw-4rem))] rounded-xl border border-border/70 bg-card/95 p-3 shadow-2xl backdrop-blur">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div>
               <p className="text-xs font-medium text-foreground">参考图</p>

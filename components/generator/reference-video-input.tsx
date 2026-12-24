@@ -1,0 +1,90 @@
+'use client';
+
+import { useRef } from 'react';
+import { Film, Plus, X } from 'lucide-react';
+import type { VideoLimits } from '@/lib/video-references';
+import { toast } from '@/components/ui/toaster';
+
+export type Clip = { file: File; preview: string; seconds: number };
+
+async function loadClip(file: File, limits: VideoLimits): Promise<Clip> {
+  if (file.size > limits.maxBytes || (file.type !== 'video/mp4' && !(limits.mov && file.type === 'video/quicktime'))) {
+    throw new Error('请检查视频格式和大小');
+  }
+  const preview = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.preload = 'metadata';
+  try {
+    const seconds = await new Promise<number>((resolve, reject) => {
+      const fail = () => reject(new Error('无法读取视频时长'));
+      const timer = window.setTimeout(fail, 10000);
+      video.onloadedmetadata = () => { clearTimeout(timer); resolve(video.duration); };
+      video.onerror = () => { clearTimeout(timer); fail(); };
+      video.src = preview;
+    });
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds < limits.minSeconds || seconds > limits.maxSeconds) {
+      throw new Error('视频时长应为 ' + (limits.minSeconds || 0) + '–' + limits.maxSeconds + ' 秒');
+    }
+    return { file, preview, seconds };
+  } catch (error) {
+    URL.revokeObjectURL(preview);
+    throw error;
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+  }
+}
+
+export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy }: {
+  clips: Clip[]; limits: VideoLimits; onAdd: (items: Clip[]) => boolean;
+  onRemove: (index: number) => void; onBusy: (value: boolean) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+  async function receive(list: File[]) {
+    if (busy.current || !list.length) return;
+    if (list.length + clips.length > limits.videos) {
+      toast({ title: '当前设置最多支持 ' + limits.videos + ' 段视频', variant: 'destructive' });
+      return;
+    }
+    busy.current = true;
+    onBusy(true);
+    const items: Clip[] = [];
+    try {
+      for (const file of list) items.push(await loadClip(file, limits));
+      if (input.current && onAdd(items)) return;
+    } catch (error) {
+      toast({ title: error instanceof Error ? error.message : '视频读取失败', variant: 'destructive' });
+    } finally {
+      busy.current = false;
+      onBusy(false);
+    }
+    items.forEach(item => URL.revokeObjectURL(item.preview));
+  }
+  return (
+    <div className="flex flex-wrap gap-2" onDragOver={e => e.preventDefault()} onDrop={e => {
+      e.preventDefault();
+      if (!input.current?.matches(':disabled')) void receive(Array.from(e.dataTransfer.files));
+    }}>
+      <input type="file" className="hidden" ref={input} multiple={limits.videos > 1}
+        accept={limits.mov ? 'video/mp4,video/quicktime' : 'video/mp4'}
+        onChange={e => { void receive(Array.from(e.target.files || [])); e.target.value = ''; }} />
+      {clips.map((clip, index) => (
+        <div className="relative" key={clip.preview}>
+          <video className="h-20 w-24 rounded-lg border object-cover" muted playsInline preload="metadata" src={clip.preview} />
+          <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px]">{index + 1} · {clip.seconds.toFixed(1)}s</span>
+          <button type="button" aria-label="移除参考视频" onClick={() => onRemove(index)}
+            className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full border bg-card"><X size={13} /></button>
+        </div>
+      ))}
+      {clips.length < limits.videos && (
+        <button type="button" className="flex h-20 w-24 flex-col items-center justify-center rounded-lg border-2 border-dashed border-border/70 text-foreground/60 hover:border-foreground/50"
+          onClick={() => input.current?.click()}>
+          {clips.length ? <Plus size={18} /> : <Film size={18} />}
+          <span className="mt-1 text-[10px]">{limits.edit ? '参考视频 · 编辑' : '参考视频'}</span>
+          <span className="text-[9px]">{limits.mov ? 'MP4 / MOV' : 'MP4'} · {limits.minSeconds ? limits.minSeconds + '–' : '≤'}{limits.maxSeconds}s</span>
+        </button>
+      )}
+    </div>
+  );
+}
