@@ -1,6 +1,5 @@
 import type {
   SafeVideoModel,
-  VideoChannel,
   VideoChannelType,
 } from '@/types';
 import { getAdapter } from './connection';
@@ -11,7 +10,7 @@ import {
   parseVideoFeatures,
 } from './video-catalog-parse';
 import { ensureDatabase } from './ready';
-import { buildSafeVideoModels } from '../video-model-normalizer';
+import { modelBase, supportsProvider } from '../media-providers';
 import { CacheKeys, CacheTTL, withCache } from '../cache';
 
 export {
@@ -34,30 +33,29 @@ export async function getSafeVideoModels(enabledOnly = false): Promise<SafeVideo
       const [rows] = await db.execute(
         `SELECT
            m.id, m.channel_id, m.name, m.description, m.api_model, m.features,
-           m.aspect_ratios, m.durations, m.highlight,
-           c.type AS channel_type
-           ${enabledOnly ? '' : ', m.enabled, m.default_aspect_ratio, m.default_duration, m.video_config_object, c.id AS channel_row_id, c.enabled AS channel_enabled'}
+           m.aspect_ratios, m.durations, m.highlight, m.default_aspect_ratio, m.default_duration,
+           c.type AS channel_type,
+           COALESCE(NULLIF(m.base_url, ''), c.base_url) AS effective_base,
+           CASE WHEN COALESCE(NULLIF(m.api_key, ''), c.api_key, '') = '' THEN 0 ELSE 1 END AS has_key
+           ${enabledOnly ? '' : ', m.enabled, m.video_config_object'}
          FROM video_models m
          INNER JOIN video_channels c ON c.id = m.channel_id
          ${where}
          ORDER BY m.sort_order ASC, m.created_at ASC`
       );
 
-      const channelById = new Map<string, VideoChannel>();
-      const models = (rows as any[]).map((row) => {
-        if (!channelById.has(row.channel_id)) {
-          channelById.set(row.channel_id, {
-            id: row.channel_row_id || row.channel_id,
-            name: '',
-            type: row.channel_type as VideoChannelType,
-            baseUrl: '',
-            apiKey: '',
-            enabled: enabledOnly ? true : Boolean(row.channel_enabled),
-            createdAt: 0,
-            updatedAt: 0,
-          });
+      return (rows as any[]).filter(row => {
+        if (!enabledOnly) return true;
+        if (!row.has_key) return false;
+        try {
+          modelBase(row.channel_type, 'video', row.effective_base ?? '', row.api_model);
+          return true;
+        } catch {
+          return false;
         }
-        return {
+      }).filter(row => supportsProvider(row.channel_type, 'video'))
+        .map((row): SafeVideoModel => ({
+          channelType: row.channel_type as VideoChannelType,
           id: row.id,
           channelId: row.channel_id,
           name: row.name,
@@ -71,23 +69,7 @@ export async function getSafeVideoModels(enabledOnly = false): Promise<SafeVideo
           videoConfigObject: enabledOnly ? undefined : parseVideoConfigObject(row.video_config_object),
           highlight: Boolean(row.highlight),
           enabled: enabledOnly ? true : Boolean(row.enabled),
-          sortOrder: 0,
-          createdAt: 0,
-          updatedAt: 0,
-        };
-      });
-
-      const built = buildSafeVideoModels(models, Array.from(channelById.values()), enabledOnly);
-      if (!enabledOnly) {
-        return built;
-      }
-
-      // Create-page catalog keeps description/highlight/channelId; apiModel is
-      // only needed for Veo grouping above and is unused by the client picker.
-      return built.map((model) => ({
-        ...model,
-        apiModel: undefined,
-      }));
+        }));
     }
   );
 }

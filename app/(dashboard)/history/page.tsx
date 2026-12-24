@@ -11,19 +11,17 @@ import {
   X,
   CheckSquare,
   Square,
-  User,
   History,
   Loader2,
 } from 'lucide-react';
 import { toast } from '@/components/ui/toaster';
-import type { Generation, ChannelType, VideoChannelType } from '@/types';
+import type { Generation } from '@/types';
 import {
   isTerminalGenerationStatus,
   mergeGenerationsById,
   replaceActiveTasks,
 } from '@/lib/generation-state';
-import { getFriendlyErrorMessage } from '@/lib/polling-errors';
-import { generationTypeLabel } from '@/lib/generation-type-label';
+import { useActiveMedia } from '@/components/generator/use-active-media';
 import { EmptyState } from '@/components/ui/empty-state';
 
 const ConfirmDialog = dynamic(
@@ -79,10 +77,6 @@ type Badge = {
 const isVideoType = (gen: Generation) => gen.type.includes('video');
 const isTaskVideoType = (type: string) => type?.includes('video');
 
-const CHARACTER_BADGE: Badge = { label: '角色卡', icon: User };
-const EXTRACT_BADGE: Badge = { label: '反推提示词', icon: ImageIcon };
-const FALLBACK_VIDEO_BADGE: Badge = { label: '视频', icon: Video };
-const FALLBACK_IMAGE_BADGE: Badge = { label: '图像', icon: ImageIcon };
 const HISTORY_PAGE_SIZE = 24;
 const HISTORY_RESYNC_INTERVAL_MS = 30_000;
 const HISTORY_STATUS_FILTER = 'completed';
@@ -95,68 +89,20 @@ const getHistoryMediaKind = (filter: HistoryFilter): HistoryMediaKind => {
   return 'all';
 };
 
-const VIDEO_CHANNEL_BADGE_LABELS: Record<string, string> = {
-  sora: '视频',
-  grok2api: 'Grok 视频',
-  flow2api: 'Veo 视频',
-  'openai-compatible': 'OpenAI 视频',
-};
+function resolveGenerationBadge(gen: Generation): Badge {
+  const video = isVideoType(gen);
+  return { label: gen.params.modelName || gen.params.model || (video ? '视频' : '图片'), icon: video ? Video : ImageIcon };
+}
 
-const IMAGE_CHANNEL_BADGE_LABELS: Record<string, string> = {
-  sora: '图像',
-  gemini: 'Gemini 图像',
-  gitee: 'Gitee 图像',
-  modelscope: 'ModelScope 图像',
-  'openai-compatible': 'OpenAI 图像',
-  'openai-chat': 'OpenAI 图像',
-};
-
-const IMAGE_TYPE_BADGE_LABELS: Record<string, string> = {
-  'sora-image': '图像',
-  'gemini-image': 'Gemini 图像',
-  'zimage-image': 'Gitee 图像',
-  'gitee-image': 'Gitee 图像',
-  'extract-prompt': '反推提示词',
-};
-
-const getVideoBadge = (channelType?: string): Badge => ({
-  label: VIDEO_CHANNEL_BADGE_LABELS[channelType || ''] || FALLBACK_VIDEO_BADGE.label,
-  icon: Video,
-});
-
-const getImageBadge = (channelType?: string, fallbackType?: string): Badge => ({
-  label:
-    IMAGE_CHANNEL_BADGE_LABELS[channelType || ''] ||
-    (fallbackType ? IMAGE_TYPE_BADGE_LABELS[fallbackType] : undefined) ||
-    FALLBACK_IMAGE_BADGE.label,
-  icon: ImageIcon,
-});
-
-const inferVideoBadge = (model?: string): Badge => {
-  const lower = (model || '').toLowerCase();
-  if (lower.includes('grok')) return getVideoBadge('grok2api');
-  if (lower.startsWith('veo_') || lower.includes('veo')) return getVideoBadge('flow2api');
-  if (lower.includes('sora')) return getVideoBadge('sora');
-  return FALLBACK_VIDEO_BADGE;
-};
-
-const inferImageBadge = (type: string, model?: string): Badge => {
-  const lower = (model || '').toLowerCase();
-  if (lower.includes('gemini')) return getImageBadge('gemini');
-  if (lower.includes('sora')) return getImageBadge('sora');
-  if (lower.includes('qwen') || lower.includes('flux')) return getImageBadge('modelscope');
-  if (lower.includes('z-image') || lower.includes('tongyi') || lower.includes('rmbg') || lower.includes('seedvr')) {
-    return getImageBadge('gitee');
-  }
-  return getImageBadge(undefined, type);
-};
+function resolveTaskBadge(task: Task): Badge {
+  const video = isTaskVideoType(task.type);
+  return { label: task.model || (video ? '视频' : '图片'), icon: video ? Video : ImageIcon };
+}
 
 export default function HistoryPage() {
   const { data: session, update } = useSession();
   const [generations, setGenerations] = useState<Generation[]>([]);
   const [pendingTasks, setPendingTasks] = useState<Task[]>([]);
-  const [videoModels, setVideoModels] = useState<Array<{ id: string; channelType: VideoChannelType }>>([]);
-  const [imageModels, setImageModels] = useState<Array<{ id: string; apiModel: string; channelType: ChannelType }>>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
@@ -169,89 +115,11 @@ export default function HistoryPage() {
   const [sortOrder, setSortOrder] = useState<'latest' | 'oldest'>('latest');
   const [deleting, setDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<{type: 'single'|'batch'|'all', id?: string} | null>(null);
-  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const requestRef = useRef<AbortController>();
   const loadingRef = useRef(false);
   const lastResyncAtRef = useRef(0);
-  const pollTaskStatusRef = useRef<(task: Task) => void>(() => {});
   const lastLoadedHistoryKindRef = useRef<HistoryMediaKind | null>(null);
   const historyMediaKindRef = useRef<HistoryMediaKind>('all');
-  const videoCatalogLoadedRef = useRef(false);
-  const imageCatalogLoadedRef = useRef(false);
-
-  const videoBadgeByModelId = useMemo(
-    () =>
-      Object.fromEntries(
-        videoModels.map((model) => [model.id, getVideoBadge(model.channelType)])
-      ) as Record<string, Badge>,
-    [videoModels]
-  );
-
-  const imageBadgeByModelId = useMemo(
-    () =>
-      Object.fromEntries(
-        imageModels.map((model) => [model.id, getImageBadge(model.channelType)])
-      ) as Record<string, Badge>,
-    [imageModels]
-  );
-
-  const imageBadgeByApiModel = useMemo(
-    () =>
-      Object.fromEntries(
-        imageModels.map((model) => [model.apiModel, getImageBadge(model.channelType)])
-      ) as Record<string, Badge>,
-    [imageModels]
-  );
-
-  const resolveGenerationBadge = useCallback(
-    (gen: Generation): Badge => {
-      if (gen.type === 'character-card') return CHARACTER_BADGE;
-      if (gen.type === 'extract-prompt' || gen.params?.kind === 'extract-prompt') {
-        return { label: generationTypeLabel(gen), icon: EXTRACT_BADGE.icon };
-      }
-      if (gen.params?.modelName) {
-        return { label: gen.params.modelName, icon: ImageIcon };
-      }
-
-      if (isVideoType(gen)) {
-        if (gen.params?.modelId && videoBadgeByModelId[gen.params.modelId]) {
-          return videoBadgeByModelId[gen.params.modelId];
-        }
-        return inferVideoBadge(gen.params?.model);
-      }
-
-      if (gen.params?.modelId && imageBadgeByModelId[gen.params.modelId]) {
-        return imageBadgeByModelId[gen.params.modelId];
-      }
-      if (gen.params?.model && imageBadgeByApiModel[gen.params.model]) {
-        return imageBadgeByApiModel[gen.params.model];
-      }
-      return inferImageBadge(gen.type, gen.params?.model);
-    },
-    [imageBadgeByApiModel, imageBadgeByModelId, videoBadgeByModelId]
-  );
-
-  const resolveTaskBadge = useCallback(
-    (task: Task): Badge => {
-      if (task.type === 'character-card') return CHARACTER_BADGE;
-
-      if (isTaskVideoType(task.type)) {
-        if (task.modelId && videoBadgeByModelId[task.modelId]) {
-          return videoBadgeByModelId[task.modelId];
-        }
-        return inferVideoBadge(task.model);
-      }
-
-      if (task.modelId && imageBadgeByModelId[task.modelId]) {
-        return imageBadgeByModelId[task.modelId];
-      }
-      if (task.model && imageBadgeByApiModel[task.model]) {
-        return imageBadgeByApiModel[task.model];
-      }
-      return inferImageBadge(task.type, task.model);
-    },
-    [imageBadgeByApiModel, imageBadgeByModelId, videoBadgeByModelId]
-  );
-
   const historyMediaKind = getHistoryMediaKind(filter);
 
   useEffect(() => {
@@ -266,6 +134,9 @@ export default function HistoryPage() {
     includePending = false
   ) => {
     if (loadingRef.current && !force) return;
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     loadingRef.current = true;
     
     if (append) {
@@ -276,26 +147,6 @@ export default function HistoryPage() {
     
     try {
       const requestKind = kindOverride || historyMediaKindRef.current;
-      if (requestKind !== 'image' && !videoCatalogLoadedRef.current) {
-        void fetch('/api/video-models?fields=badges')
-          .then(async (videoRes) => {
-            if (!videoRes.ok) return;
-            const videoData = await videoRes.json();
-            setVideoModels(videoData.data?.models || []);
-            videoCatalogLoadedRef.current = true;
-          })
-          .catch((err) => console.error('Failed to load video catalog:', err));
-      }
-      if (requestKind !== 'video' && !imageCatalogLoadedRef.current) {
-        void fetch('/api/image-models?fields=badges')
-          .then(async (imageRes) => {
-            if (!imageRes.ok) return;
-            const imageData = await imageRes.json();
-            setImageModels(imageData.data?.models || []);
-            imageCatalogLoadedRef.current = true;
-          })
-          .catch((err) => console.error('Failed to load image catalog:', err));
-      }
       const params = new URLSearchParams({
         page: String(pageNum),
         limit: String(HISTORY_PAGE_SIZE),
@@ -308,10 +159,11 @@ export default function HistoryPage() {
         params.set('pendingLimit', '50');
       }
       const res = await fetch(`/api/user/history?${params.toString()}`, {
-        cache: 'no-store',
+        cache: 'no-store', signal: controller.signal,
       });
       if (res.ok) {
         const data = await res.json();
+        if (controller.signal.aborted) return;
         const newGenerations = data.data || [];
         const terminalIds = new Set<string>(
           newGenerations
@@ -349,9 +201,6 @@ export default function HistoryPage() {
             updatedAt: task.updatedAt,
           }));
           setPendingTasks((prev) => replaceActiveTasks(prev, tasks));
-          tasks.forEach((task) => {
-            void pollTaskStatusRef.current(task);
-          });
         } else if (terminalIds.size > 0) {
           setPendingTasks((prev) =>
             prev.filter((task) => !terminalIds.has(task.id))
@@ -361,100 +210,34 @@ export default function HistoryPage() {
         setHasMore(Boolean(data.hasMore ?? newGenerations.length === HISTORY_PAGE_SIZE));
       }
     } catch (err) {
-      console.error('Failed to load history:', err);
+      if (!controller.signal.aborted) console.error('Failed to load history:', err);
     } finally {
+      if (controller.signal.aborted) return;
       loadingRef.current = false;
       setLoading(false);
       setLoadingMore(false);
     }
   }, []);
 
-  const pollTaskStatus = useCallback(async (task: Task) => {
-    // 防止重复轮询
-    if (abortControllersRef.current.has(task.id)) return;
+  useActiveMedia('all', pendingTasks, pending => {
+    setPendingTasks(pending.filter((t): t is Task => t.status === 'pending' || t.status === 'processing'));
+  }, async () => {
+    await Promise.all([update(), loadHistory(1, false, true, undefined, true)]);
+  });
 
-    const controller = new AbortController();
-    abortControllersRef.current.set(task.id, controller);
-    const taskType = isTaskVideoType(task.type) ? 'video' : 'image';
-
-    try {
-      const { pollGenerationTask } = await import('@/lib/generation-poll');
-      await pollGenerationTask({
-        taskId: task.id,
-        taskPrompt: task.prompt || '',
-        taskType,
-        signal: controller.signal,
-        onProgress: (payload) => {
-          const nextStatus =
-            payload.status === 'pending' || payload.status === 'processing'
-              ? payload.status
-              : 'processing';
-
-          setPendingTasks((prev) =>
-            prev.map((task) =>
-              task.id === payload.id
-                ? {
-                    ...task,
-                    status: nextStatus,
-                    progress:
-                      typeof payload.progress === 'number'
-                        ? payload.progress
-                        : task.progress,
-                    updatedAt: payload.updatedAt,
-                  }
-                : task
-            )
-          );
-        },
-        onCompleted: async () => {
-          setPendingTasks((prev) => prev.filter((pendingTask) => pendingTask.id !== task.id));
-          await update();
-          await loadHistoryRef.current(1, false, true, undefined, true);
-        },
-        onFailed: async (errorMessage) => {
-          console.error('History polling failed:', getFriendlyErrorMessage(errorMessage));
-          setPendingTasks((prev) => prev.filter((pendingTask) => pendingTask.id !== task.id));
-          await loadHistoryRef.current(1, false, true, undefined, true);
-        },
-        onTimeout: async () => {
-          setPendingTasks((prev) => prev.filter((pendingTask) => pendingTask.id !== task.id));
-          await loadHistoryRef.current(1, false, true, undefined, true);
-        },
-      });
-    } finally {
-      abortControllersRef.current.delete(task.id);
-    }
-  }, [update]);
-
-  useEffect(() => {
-    pollTaskStatusRef.current = pollTaskStatus;
-  }, [pollTaskStatus]);
-
-  // 初始加载 - 只在组件挂载时执行一次
   const initialLoadRef = useRef(false);
   useEffect(() => {
-    const abortControllers = abortControllersRef.current;
-    if (session?.user?.id && !initialLoadRef.current) {
-      initialLoadRef.current = true;
-      // Reset page to 1 on initial load
-      setPage(1);
-      setGenerations([]);
-      setHasMore(true);
-      lastResyncAtRef.current = Date.now();
-      const initialHistoryKind = historyMediaKindRef.current;
-      lastLoadedHistoryKindRef.current = initialHistoryKind;
-      void import('@/components/history/history-media-list');
-      void loadHistory(1, false, true, initialHistoryKind, true);
-
-      return () => {
-        abortControllers.forEach(controller => controller.abort());
-        abortControllers.clear();
-      };
-    }
-
+    if (!session?.user?.id) return;
+    initialLoadRef.current = true;
+    lastResyncAtRef.current = Date.now();
+    lastLoadedHistoryKindRef.current = historyMediaKindRef.current;
+    let disposed = false;
+    queueMicrotask(() => {
+      if (!disposed) void loadHistory(1, false, true, historyMediaKindRef.current, true);
+    });
     return () => {
-      abortControllers.forEach(controller => controller.abort());
-      abortControllers.clear();
+      disposed = true;
+      requestRef.current?.abort();
     };
   }, [session?.user?.id, loadHistory]);
 
@@ -470,12 +253,6 @@ export default function HistoryPage() {
     setSelectedIds(new Set());
     void loadHistory(1, false, true, historyMediaKind);
   }, [filter, historyMediaKind, loadHistory, session?.user?.id]);
-
-  // 使用 ref 保存 loadHistory 函数避免闭包问题
-  const loadHistoryRef = useRef(loadHistory);
-  useEffect(() => {
-    loadHistoryRef.current = loadHistory;
-  }, [loadHistory]);
 
   useEffect(() => {
     if (!session?.user?.id || !initialLoadRef.current) return;

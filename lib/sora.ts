@@ -1,179 +1,106 @@
-/* eslint-disable no-console */
-import type { SoraGenerateRequest, GenerateResult } from '@/types';
-import type { VideoGenerationRequest } from './sora-api';
-import { logDebug, logInfo, logError } from './sora-logger';
+import type { SoraGenerateRequest } from '@/types';
+import { getVideoModelWithChannel } from './db/video-catalog-runtime';
+import { modelBase, supportsProvider } from './media-providers';
+import { appendImage, googleInteraction, imageBytes, imageUrl, nativeApi, waitForMedia } from './native-api';
 
-function getTypeAndCost(
-  model: string,
-  pricing: { soraVideo10s: number; soraVideo15s: number; soraVideo25s: number }
-): { type: 'sora-video'; cost: number } {
-  if (model.includes('25s') || model.includes('25')) {
-    return { type: 'sora-video', cost: pricing.soraVideo25s };
+type VideoConfig = NonNullable<Awaited<ReturnType<typeof getVideoModelWithChannel>>>;
+
+export function resolveVideoOptions(config: VideoConfig, request: Partial<SoraGenerateRequest>) {
+  const { channel, model, effectiveBaseUrl, effectiveApiKey } = config;
+  if (!channel.enabled || !model.enabled || !supportsProvider(channel.type, 'video')) {
+    throw new Error('Video model is unavailable');
   }
-  if (model.includes('15s') || model.includes('15')) {
-    return { type: 'sora-video', cost: pricing.soraVideo15s };
+  if (!effectiveApiKey.split(',').some(key => key.trim()) || !model.apiModel) throw new Error('Missing video credentials');
+  const baseUrl = modelBase(channel.type, 'video', effectiveBaseUrl, model.apiModel);
+  const duration = model.durations.find(d => d.value === (request.duration || model.defaultDuration));
+  if (!duration || !/^\d+s?$/.test(duration.value) || !Number.isSafeInteger(duration.cost) || duration.cost < 0) {
+    throw new Error('Invalid video duration or price');
   }
-  return { type: 'sora-video', cost: pricing.soraVideo10s };
+  const aspect = request.aspectRatio || model.defaultAspectRatio;
+  if (!model.aspectRatios.some(a => a.value === aspect)) throw new Error('Invalid video aspect ratio');
+  const ratio = aspect === 'landscape' ? '16:9' : aspect === 'portrait' ? '9:16' : aspect === 'square' ? '1:1' : aspect;
+  return { baseUrl, ratio, seconds: parseInt(duration.value, 10), duration };
 }
 
-function parseLegacySoraModel(model: string): {
-  apiModel: 'sora-2';
-  orientation: 'landscape' | 'portrait';
-  seconds: string;
-  size?: string;
-} {
-  const normalizedModel = String(model || '').toLowerCase();
-  const apiModel: 'sora-2' = 'sora-2';
-  let orientation: 'landscape' | 'portrait' = 'landscape';
-  let seconds = '8';
-
-  if (normalizedModel.includes('portrait')) {
-    orientation = 'portrait';
-  }
-
-  if (normalizedModel.includes('25s') || normalizedModel.includes('25')) {
-    seconds = '20';
-  } else if (normalizedModel.includes('15s') || normalizedModel.includes('15')) {
-    seconds = '15';
-  } else if (normalizedModel.includes('12s') || normalizedModel.includes('12')) {
-    seconds = '12';
-  } else if (normalizedModel.includes('10s') || normalizedModel.includes('10')) {
-    seconds = '10';
-  } else if (normalizedModel.includes('4s')) {
-    seconds = '4';
-  }
-
-  const size = orientation === 'portrait' ? '720x1280' : '1280x720';
-  return { apiModel, orientation, seconds, size };
-}
-
-async function generateViaSoraApi(
+export async function generateNativeVideo(
   request: SoraGenerateRequest,
   onProgress?: (progress: number) => void,
-  channelId?: string
-): Promise<GenerateResult> {
-  const pricingPromise = import('./db/system-config-pricing').then((mod) => mod.getPricingConfig());
-  const soraApiPromise = import('./sora-api');
-  const { apiModel, orientation, seconds, size } = parseLegacySoraModel(request.model);
+  resolved?: VideoConfig
+) {
+  const config = resolved ?? (request.modelId ? await getVideoModelWithChannel(request.modelId) : null);
+  if (!config) throw new Error('Unknown video model');
+  const { baseUrl, ratio, seconds, duration } = resolveVideoOptions(config, request);
+  const { model: { apiModel: model }, channel, effectiveApiKey: apiKey } = config;
+  const api = nativeApi({ ...channel, baseUrl, apiKey }, 'video');
+  const { prompt, files = [] } = request;
+  const image = files[0];
+  const result = (url: string) => ({ type: 'sora-video' as const, cost: duration.cost, url });
 
-  const videoRequest: VideoGenerationRequest = {
-    prompt: request.prompt,
-    model: apiModel,
-    orientation,
-    seconds,
-    size,
-  };
-
-  if (request.files && request.files.length > 0) {
-    const imageFile = request.files.find((file) => file.mimeType.startsWith('image/'));
-    if (imageFile) {
-      videoRequest.input_image = imageFile.data;
-    }
-  }
-
-  if (request.style_id) {
-    videoRequest.style_id = request.style_id;
-  }
-  if (request.remix_target_id) {
-    videoRequest.remix_target_id = request.remix_target_id;
-  }
-
-  const { generateVideo } = await soraApiPromise;
-  const result = await generateVideo(
-    videoRequest,
-    onProgress ? (progress) => onProgress(progress) : undefined,
-    channelId ? { channelId } : undefined
-  );
-
-  if (!result.data || result.data.length === 0 || !result.data[0].url) {
-    throw new Error('视频生成失败：未返回有效的视频 URL');
-  }
-
-  const first = result.data[0];
-  const pricing = await pricingPromise;
-  const { type, cost } = getTypeAndCost(request.model, pricing);
-
-  return {
-    type,
-    url: first.url,
-    cost,
-    videoId: result.id,
-    videoChannelId: result.channelId,
-    permalink: typeof first.permalink === 'string' ? first.permalink : undefined,
-    revised_prompt: typeof first.revised_prompt === 'string' ? first.revised_prompt : undefined,
-  };
-}
-
-async function generateByVideoModel(
-  request: SoraGenerateRequest,
-  onProgress?: (progress: number) => void
-): Promise<GenerateResult | null> {
-  if (!request.modelId) return null;
-
-  const { getVideoModelWithChannel } = await import('./db/video-catalog-runtime');
-  const modelConfig = await getVideoModelWithChannel(request.modelId);
-  if (!modelConfig) {
-    throw new Error('视频模型不存在或未配置');
-  }
-
-  const { model, channel } = modelConfig;
-
-  if (!model.enabled) {
-    throw new Error('视频模型已禁用');
-  }
-  if (!channel.enabled) {
-    throw new Error('视频渠道已禁用');
-  }
-
-  const channelType = channel.type;
-  if (channelType === 'flow2api' || channelType === 'grok2api' || channelType === 'openai-compatible') {
-    const { generateViaExternalChat } = await import('./sora-external');
-    return generateViaExternalChat(channel, model, request, onProgress);
-  }
-
-  if (channelType === 'sora' || channelType === 'apexerapi') {
-    const ratio = request.aspectRatio || model.defaultAspectRatio || 'landscape';
-    const duration = request.duration || model.defaultDuration || '8s';
-
-    const fallbackRequest: SoraGenerateRequest = {
-      ...request,
-      model: `sora2-${ratio}-${duration}`,
-    };
-    return generateViaSoraApi(fallbackRequest, onProgress, channel.id);
-  }
-
-  throw new Error(`不支持的视频渠道类型: ${channelType}`);
-}
-
-export async function generateWithSora(
-  request: SoraGenerateRequest,
-  onProgress?: (progress: number) => void
-): Promise<GenerateResult> {
-  logDebug('[Sora] Request config:', {
-    model: request.model,
-    modelId: request.modelId,
-    prompt: request.prompt?.substring(0, 50),
-    hasFiles: request.files && request.files.length > 0,
-    filesCount: request.files?.length || 0,
-  });
-
-  try {
-    const routed = await generateByVideoModel(request, onProgress);
-    if (routed) {
-      logInfo('[Sora] Generation completed by dynamic channel:', {
-        modelId: request.modelId,
-        url: routed.url,
-      });
-      return routed;
-    }
-
-    const legacy = await generateViaSoraApi(request, onProgress);
-    logInfo('[Sora] Generation completed by legacy sora route:', {
-      url: legacy.url,
+  if (api.type === 'vertex' && model.startsWith('veo-')) {
+    const endpoint = baseUrl + '/publishers/google/models/' + encodeURIComponent(model);
+    const operation = await api.json(endpoint + ':predictLongRunning', {
+      instances: [{ prompt, image: image ? { bytesBase64Encoded: imageBytes(image), mimeType: image.mimeType } : undefined }],
+      parameters: { aspectRatio: ratio, durationSeconds: seconds, sampleCount: 1 },
     });
-    return legacy;
-  } catch (error) {
-    logError('[Sora] Generation failed:', error);
-    throw error;
+    if (!operation.name) throw new Error('Missing Google operation name');
+    return result(await waitForMedia(async () => {
+      const job = await api.json(endpoint + ':fetchPredictOperation', { operationName: operation.name }, true);
+      if (job.error) throw new Error('Veo generation failed');
+      if (!job.done) return;
+      const video = job.response?.videos?.[0];
+      if (!video?.bytesBase64Encoded) throw new Error('Missing Veo video');
+      return 'data:video/mp4;base64,' + video.bytesBase64Encoded;
+    }));
   }
+
+  if (api.type === 'gemini' || api.type === 'vertex') {
+    return result(await googleInteraction(api, model, prompt, files, {
+      type: 'video', aspect_ratio: ratio, duration: seconds + 's',
+    }));
+  }
+
+  const endpoint = baseUrl + '/videos';
+  if (api.type === 'xai') {
+    const job = await api.json(endpoint + '/generations', {
+      model, prompt, duration: seconds, aspect_ratio: ratio,
+      image: image ? { url: imageUrl(image) } : undefined,
+    });
+    if (!job.request_id) throw new Error('Missing xAI request ID');
+    return result(await waitForMedia(async () => {
+      const task = await api.json(endpoint + '/' + encodeURIComponent(job.request_id));
+      if (task.status === 'pending') return;
+      if (task.status !== 'done' || !/^https?:\/\//.test(task.video?.url)) throw new Error('xAI video failed');
+      return task.video.url as string;
+    }));
+  }
+
+  let body: object;
+  if (api.type === 'meta') {
+    body = {
+      model, prompt, duration: seconds, ratio,
+      reference_images: image ? files.map(file => ({ image_url: imageUrl(file) })) : undefined,
+    };
+  } else if (api.type === 'openai-video') {
+    const form = new FormData();
+    form.append('model', model);
+    form.append('prompt', prompt);
+    form.append('seconds', String(seconds));
+    form.append('size', ratio === '9:16' ? '720x1280' : '1280x720');
+    if (image) appendImage(form, 'input_reference', image);
+    body = form;
+  } else {
+    throw new Error('Unsupported video provider');
+  }
+  const job = await api.json(endpoint, body);
+  if (!job.id) throw new Error('Missing video job ID');
+  const url = endpoint + '/' + encodeURIComponent(job.id);
+  let task = job;
+  await waitForMedia(async () => {
+    if (!task) task = await api.json(url);
+    if (task.status === 'completed') return 'completed';
+    if (!['queued', 'in_progress'].includes(task.status)) throw new Error('Video generation failed');
+    if (Number.isFinite(task.progress)) onProgress?.(Math.min(99, task.progress));
+    task = undefined;
+  });
+  return { type: 'sora-video' as const, cost: duration.cost, url: '', content: await api.send(url + '/content') };
 }

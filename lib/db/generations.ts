@@ -1,7 +1,6 @@
 import { getAdapter } from './connection';
 import { ensureDatabase } from './ready';
-import { cache, CacheKeys } from '../cache';
-import { invalidateGenerationLookups } from './generation-cache';
+import { deleteGeneration } from './generation-deletes';
 import { clientGenerationReferenceUrls, parseStoredReferenceImages } from '@/lib/generation-reference-media';
 
 // Get all generations (admin)
@@ -86,7 +85,7 @@ export async function getAllGenerations(options: {
     id: row.id,
     userId: row.user_id,
     userEmail: row.user_email,
-    userName: row.user_name,
+    userName: row.user_id === 'service:v1' ? 'API' : row.user_name,
     type: row.type,
     prompt: row.prompt,
     params: {
@@ -117,17 +116,9 @@ export async function adminDeleteGeneration(id: string): Promise<boolean> {
   await ensureDatabase();
   const db = getAdapter();
 
-  const [result] = await db.execute('DELETE FROM generations WHERE id = ?', [id]);
-  const deleted = (result as any).affectedRows > 0;
-  if (deleted) {
-    const { deleteGenerationReferenceAssets } = await import('./generation-reference-assets');
-    await deleteGenerationReferenceAssets([id]).catch(() => {});
-    cache.delete(CacheKeys.PENDING_COUNT);
-    cache.deleteByPrefix(CacheKeys.USER_GENERATIONS);
-    cache.deleteByPrefix(CacheKeys.PENDING_GENERATIONS);
-    invalidateGenerationLookups([id]);
-  }
-  return deleted;
+  const [rows] = await db.execute('SELECT user_id FROM generations WHERE id = ?', [id]);
+  const owner = (rows as { user_id: string }[])[0]?.user_id;
+  return owner ? deleteGeneration(id, owner) : false;
 }
 
 export interface GenerationDisplayRow {

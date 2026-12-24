@@ -58,11 +58,12 @@ const GenerationCard = memo(function GenerationCard({
 }: GenerationCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(false);
   const shouldLoadMedia = hasRequestedMedia;
 
   useEffect(() => {
-    if (hasRequestedMedia) return;
+    if (hasRequestedMedia || isVideoGenerationType(gen.type)) return;
 
     const element = cardRef.current;
     if (!element) return;
@@ -83,7 +84,7 @@ const GenerationCard = memo(function GenerationCard({
 
     observer.observe(element);
     return () => observer.disconnect();
-  }, [hasRequestedMedia]);
+  }, [hasRequestedMedia, gen.type]);
 
   const handleClick = useCallback(() => {
     if (selectMode) {
@@ -112,16 +113,7 @@ const GenerationCard = memo(function GenerationCard({
 
         {isVideo ? (
           <>
-            {shouldLoadMedia ? (
-              <img
-                src={gen.resultUrl}
-                alt=""
-                className="w-full h-full object-cover"
-                loading="lazy"
-              />
-            ) : (
-              <div className="absolute inset-0 bg-gradient-to-br from-card/70 to-background/80" />
-            )}
+            <div className="absolute inset-0 bg-gradient-to-br from-sky-900/30 to-background/80" />
             <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
               <div className="w-8 h-8 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center shadow-lg">
                 <Play className="w-3.5 h-3.5 fill-white text-white translate-x-0.5" />
@@ -130,7 +122,7 @@ const GenerationCard = memo(function GenerationCard({
           </>
         ) : (
           <>
-            {!imageLoaded && (
+            {imageFailed ? <ImageIcon aria-label="预览不可用" className="text-muted-foreground" /> : !imageLoaded && (
               <div className="absolute inset-0 bg-card/60 animate-pulse" />
             )}
             {shouldLoadMedia && (
@@ -141,6 +133,7 @@ const GenerationCard = memo(function GenerationCard({
                 loading="lazy"
                 decoding="async"
                 onLoad={() => setImageLoaded(true)}
+                onError={() => setImageFailed(true)}
               />
             )}
           </>

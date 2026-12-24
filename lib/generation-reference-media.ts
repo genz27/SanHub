@@ -107,7 +107,7 @@ export async function persistGenerationReferenceImages(
       const saved = await saveMediaAsync(`${generationId}-ref-${index}`, data, {
         publicBaseUrl,
       });
-      if (saved.startsWith('http://') || saved.startsWith('https://')) {
+      if (saved.startsWith('file:') || saved.startsWith('http://') || saved.startsWith('https://')) {
         return saved;
       }
     } catch (error) {

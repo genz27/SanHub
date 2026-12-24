@@ -1,10 +1,9 @@
 /* eslint-disable no-console */
-import type { DatabaseAdapter } from './db-adapter';
+import type { DatabaseAdapter, QueryResult, WriteStep } from './db-adapter';
 
 export class SQLiteAdapter implements DatabaseAdapter {
   private db: any;
   private dbPath: string;
-  private convertedSql = new Map<string, string>();
   private statements = new Map<string, any>();
 
   constructor() {
@@ -23,7 +22,7 @@ export class SQLiteAdapter implements DatabaseAdapter {
     this.db.pragma('synchronous = NORMAL');
     this.db.pragma('cache_size = -8000');
     this.db.pragma('temp_store = MEMORY');
-    this.db.pragma('busy_timeout = 5000');
+    this.db.pragma('busy_timeout = 0');
   }
 
   private convertParams(params?: unknown[]): unknown[] {
@@ -38,40 +37,57 @@ export class SQLiteAdapter implements DatabaseAdapter {
     });
   }
 
-  async execute(sql: string, params?: unknown[]): Promise<[unknown[], unknown]> {
-    let converted = this.convertedSql.get(sql);
-    if (converted === undefined) {
-      converted = this.convertSQLToSQLite(sql);
-      this.convertedSql.set(sql, converted);
-    }
-
-    const trimmed = converted.trim();
-    if (!trimmed) {
-      return [[], {}];
-    }
-
-    const safeParams = this.convertParams(params);
-    const kind = trimmed.slice(0, 6).toUpperCase();
-    let stmt = this.statements.get(trimmed);
-    if (!stmt) {
-      stmt = this.db.prepare(trimmed);
-      this.statements.set(trimmed, stmt);
-    }
-
-    try {
-      if (kind === 'SELECT' || kind.startsWith('SHOW')) {
-        const rows = safeParams.length ? stmt.all(...safeParams) : stmt.all();
-        return [rows, {}];
-      } else {
-        const result = safeParams.length ? stmt.run(...safeParams) : stmt.run();
-        return [[], { affectedRows: result.changes, insertId: result.lastInsertRowid }];
+  // Keep synchronous waits short so a contending process cannot freeze the event loop.
+  private async retryBusy<T>(work: () => T): Promise<T> {
+    const deadline = Date.now() + 5000;
+    let delay = 8;
+    for (;;) {
+      try {
+        return work();
+      } catch (error) {
+        if (!(error as { code?: string }).code?.startsWith('SQLITE_BUSY') || Date.now() >= deadline) {
+          throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, delay + Math.random() * 8));
+        delay = Math.min(delay * 2, 50);
       }
-    } catch (error) {
-      console.error('[SQLite] SQL execution error:', error);
-      console.error('[SQLite] SQL:', sql);
-      console.error('[SQLite] Params:', safeParams);
-      throw error;
     }
+  }
+
+  private statement(sql: string) {
+    const cached = this.statements.get(sql);
+    if (cached) return cached;
+    const statement = this.db.prepare(this.convertSQLToSQLite(sql));
+    if (this.statements.size >= 512) {
+      this.statements.delete(this.statements.keys().next().value!);
+    }
+    this.statements.set(sql, statement);
+    return statement;
+  }
+
+  async execute(sql: string, params?: unknown[]): Promise<QueryResult> {
+    if (!sql.trim()) return [[], {}];
+    const values = this.convertParams(params);
+    return this.retryBusy<QueryResult>(() => {
+      const stmt = this.statement(sql);
+      if (stmt.reader) return [stmt.all(...values), {}];
+      const result = stmt.run(...values);
+      return [{ affectedRows: result.changes, insertId: result.lastInsertRowid }, {}];
+    });
+  }
+
+  async writeAtomically(steps: WriteStep[]): Promise<number[]> {
+    // No await inside the transaction on this shared connection.
+    const execute = this.db.transaction(() => {
+      const changed: number[] = [];
+      for (const step of steps) {
+        const result = this.statement(step.sql).run(...this.convertParams(step.params));
+        changed.push(result.changes);
+        if (step.requireChange && !result.changes) throw new Error(step.requireChange);
+      }
+      return changed;
+    });
+    return this.retryBusy(() => execute.immediate());
   }
 
   private convertSQLToSQLite(sql: string): string {
@@ -104,7 +120,6 @@ export class SQLiteAdapter implements DatabaseAdapter {
 
   async close(): Promise<void> {
     this.statements.clear();
-    this.convertedSql.clear();
     this.db.close();
   }
 }

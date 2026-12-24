@@ -1,0 +1,34 @@
+import type { Generation, SoraGenerateRequest } from '@/types';
+import type { getVideoModelWithChannel } from './db/video-catalog-runtime';
+import { failOrCancelGeneration, updateGeneration, updateGenerationProgress } from './db/generation-mutations';
+import { generateNativeVideo } from './sora';
+
+export async function runVideo(
+  generation: Generation,
+  request: SoraGenerateRequest,
+  config: NonNullable<Awaited<ReturnType<typeof getVideoModelWithChannel>>>,
+  publicBaseUrl: string
+) {
+  const { id, userId, cost, params } = generation;
+  try {
+    if (!await updateGeneration(id, { status: 'processing' }, userId)) return;
+    let lastProgress = 0;
+    const result = await generateNativeVideo(request, progress => {
+      if (progress - lastProgress < 5) return;
+      lastProgress = progress;
+      void updateGenerationProgress(id, progress).catch(error => console.warn('Progress write failed', error));
+    }, config);
+    const { saveMediaAsync, saveVideoResponse } = await import('@/lib/media-storage');
+    const resultUrl = 'content' in result
+      ? await saveVideoResponse(id, result.content, publicBaseUrl)
+      : await saveMediaAsync(id, result.url, { publicBaseUrl });
+    await updateGeneration(id, { status: 'completed', resultUrl, params: { ...params, progress: 100 } }, userId);
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'Video generation failed';
+    if (generation.balancePrecharged) {
+      await failOrCancelGeneration(id, userId, cost, 'failed', errorMessage);
+    } else {
+      await updateGeneration(id, { status: 'failed', errorMessage }, userId);
+    }
+  }
+}

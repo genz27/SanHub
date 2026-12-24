@@ -149,44 +149,62 @@ export async function getVideoModel(id: string): Promise<VideoModel | null> {
 }
 
 // 创建视频模型
-export async function createVideoModel(
-  model: Omit<VideoModel, 'id' | 'createdAt' | 'updatedAt'>
-): Promise<VideoModel> {
-  await ensureDatabase();
-  const db = getAdapter();
+type NewVideoModel = Omit<VideoModel, 'id' | 'createdAt' | 'updatedAt'>;
 
-  const id = generateId();
-  const now = Date.now();
-
-  await db.execute(
-    `INSERT INTO video_models (
+function videoInsert(model: NewVideoModel, id: string, now: number, skipExisting: boolean) {
+  const sql = `INSERT INTO video_models (
       id, channel_id, name, description, api_model, base_url, api_key,
       features, aspect_ratios, durations,
       default_aspect_ratio, default_duration, video_config_object, highlight,
       enabled, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      model.channelId,
-      model.name,
-      model.description,
-      model.apiModel,
-      model.baseUrl || '',
-      model.apiKey || '',
-      JSON.stringify(model.features),
-      JSON.stringify(model.aspectRatios),
-      JSON.stringify(model.durations),
-      model.defaultAspectRatio,
-      model.defaultDuration,
-      model.videoConfigObject ? JSON.stringify(model.videoConfigObject) : null,
-      model.highlight ? 1 : 0,
-      model.enabled ? 1 : 0,
-      model.sortOrder,
-      now,
-      now,
-    ]
-  );
+    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`;
+  const params = [
+    id,
+    model.channelId,
+    model.name,
+    model.description,
+    model.apiModel,
+    model.baseUrl || '',
+    model.apiKey || '',
+    JSON.stringify(model.features),
+    JSON.stringify(model.aspectRatios),
+    JSON.stringify(model.durations),
+    model.defaultAspectRatio,
+    model.defaultDuration,
+    model.videoConfigObject ? JSON.stringify(model.videoConfigObject) : null,
+    model.highlight ? 1 : 0,
+    model.enabled ? 1 : 0,
+    model.sortOrder,
+    now,
+    now,
+  ];
+  if (skipExisting) {
+    params.push(model.apiModel, model.channelId);
+    return {
+      sql: sql + ` FROM video_channels c
+        LEFT JOIN video_models m ON m.channel_id = c.id AND m.api_model = ?
+        WHERE c.id = ? AND m.id IS NULL`,
+      params,
+    };
+  }
+  return { sql, params };
+}
 
+export async function importVideoModels(models: NewVideoModel[]): Promise<number> {
+  if (!models.length) return 0;
+  await ensureDatabase();
+  const now = Date.now();
+  const changes = await getAdapter().writeAtomically(models.map(model => videoInsert(model, generateId(), now, true)));
+  invalidateVideoCatalogCache();
+  return changes.reduce((sum, rows) => sum + rows, 0);
+}
+
+export async function createVideoModel(model: NewVideoModel): Promise<VideoModel> {
+  await ensureDatabase();
+  const id = generateId();
+  const now = Date.now();
+  const { sql, params } = videoInsert(model, id, now, false);
+  await getAdapter().execute(sql, params);
   invalidateVideoCatalogCache();
   return { ...model, id, createdAt: now, updatedAt: now };
 }

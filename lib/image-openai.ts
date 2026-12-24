@@ -1,131 +1,54 @@
-import { fetchWithRetry } from './http-retry';
-import type { GenerateResult } from '@/types';
-import {
-  normalizeAspectRatio,
-  normalizePixelSize,
-  resolveGeminiAspectSpecificModel,
-} from './image-sizing';
-import type { ResolvedImageTarget } from './image-target';
-import {
-  GENERATION_POST_RETRY_OPTIONS,
-  buildOpenAIImageInput,
-  getNextApiKey,
-  imageUndiciFetch,
-  inferGeminiImageSize,
-  isApi9GeminiCompatibleBaseUrl,
-  isGeminiCompatibleImageModel,
-  pickGeneratedImage,
-  resolveGeminiCompatibleSize,
-  throwMissingImage,
-  type ImageGenerateRequest,
-} from './image-generator-shared';
+import type { ImageGenerateRequest } from './image-generator-shared';
+import { appendImage, imageUrl, type NativeApi } from './native-api';
 
-export async function generateWithOpenAI(
-  request: ImageGenerateRequest,
-  baseUrl: string,
-  apiKey: string,
-  target: ResolvedImageTarget,
-  channelId: string
-): Promise<GenerateResult> {
-  const key = getNextApiKey(apiKey, channelId);
-  const url = `${baseUrl.replace(/\/$/, '')}/v1/images/generations`;
-  const normalizedRequest: ImageGenerateRequest = {
-    ...request,
-    size: normalizePixelSize(request.size) || request.size,
-    aspectRatio: normalizeAspectRatio(request.aspectRatio) || normalizeAspectRatio(request.size) || request.aspectRatio,
-  };
-  const upstreamModel = isApi9GeminiCompatibleBaseUrl(baseUrl)
-    ? resolveGeminiAspectSpecificModel(target.model, normalizedRequest, target.size)
-    : target.model;
-  const isGeminiModel = isGeminiCompatibleImageModel(upstreamModel);
-  const compatibleGeminiSize = isGeminiModel ? resolveGeminiCompatibleSize(normalizedRequest, target.size) : undefined;
-
-  const payload: Record<string, unknown> = {
-    model: upstreamModel,
-    prompt: request.prompt,
-    n: 1,
-    response_format: 'url',
-  };
-
-  // 添加尺寸参数：管理员配置的分辨率映射 > 显式 size > 硬编码兜底
-  if (compatibleGeminiSize) {
-    payload.size = compatibleGeminiSize;
-  } else if (target.size) {
-    payload.size = target.size;
-  } else if (request.size && !isGeminiModel && !normalizeAspectRatio(request.size)) {
-    payload.size = normalizePixelSize(request.size) || request.size;
-  } else if (normalizedRequest.aspectRatio && !isGeminiModel) {
-    const sizeMap: Record<string, string> = {
-      '1:1': '1024x1024',
-      '16:9': '1792x1024',
-      '9:16': '1024x1792',
-      '3:2': '1536x1024',
-      '2:3': '1024x1536',
-    };
-    payload.size = sizeMap[normalizedRequest.aspectRatio] || '1024x1024';
+export async function nativeImage(
+  api: NativeApi, model: string, request: ImageGenerateRequest, size?: string
+): Promise<string> {
+  const { prompt, images = [], aspectRatio, quality } = request;
+  const edit = images.length > 0;
+  const url = api.base + (edit ? '/images/edits' : '/images/generations');
+  let body: object;
+  switch (api.type) {
+    case 'openai-compatible': {
+      if (edit) {
+        const form = new FormData();
+        form.append('prompt', prompt);
+        form.append('model', model);
+        if (size) form.append('size', size);
+        if (quality) form.append('quality', quality);
+        for (const image of images) appendImage(form, images.length > 1 ? 'image[]' : 'image', image);
+        body = form;
+      } else {
+        body = { model, prompt, size, quality, n: 1 };
+      }
+      break;
+    }
+    case 'meta':
+      body = {
+        model, prompt, size, n: 1,
+        images: edit ? images.map(image => ({ image_url: imageUrl(image) })) : undefined,
+      };
+      break;
+    case 'xai':
+      if (images.length > 1) throw new Error('Only one reference image is supported');
+      body = {
+        model, prompt, aspect_ratio: aspectRatio, response_format: 'b64_json',
+        image: edit ? { type: 'image_url', url: imageUrl(images[0]) } : undefined,
+      };
+      break;
+    case 'gitee':
+      if (edit) throw new Error('Reference images are not enabled for this provider');
+      body = { model, prompt, size };
+      break;
+    default:
+      throw new Error('Unsupported image provider');
   }
-
-  // 统一乘号（管理员可能填了 Unicode ×）
-  if (typeof payload.size === 'string') {
-    payload.size = payload.size.replace(/×/g, 'x');
+  const data = await api.json(url, body);
+  const item = data.data?.[0];
+  if (item?.b64_json) {
+    const mime = data.output_format === 'jpeg' || api.type === 'xai' ? 'image/jpeg' : 'image/png';
+    return 'data:' + mime + ';base64,' + item.b64_json;
   }
-  // quality (high / medium / low) — 部分上游代理支持
-  if (request.quality) {
-    payload.quality = request.quality;
-  }
-
-  const googleConfig: Record<string, string> = {};
-  if (normalizedRequest.aspectRatio) {
-    googleConfig.aspect_ratio = normalizedRequest.aspectRatio;
-  }
-  const compatibleImageSize = request.imageSize || (isGeminiModel ? inferGeminiImageSize(normalizedRequest.size) : undefined);
-  if (compatibleImageSize) {
-    googleConfig.image_size = compatibleImageSize;
-  }
-  if (typeof payload.size === 'string') {
-    googleConfig.size = payload.size;
-  }
-  if (isGeminiModel && normalizedRequest.size && !compatibleImageSize && !normalizeAspectRatio(normalizedRequest.size)) {
-    googleConfig.size = normalizePixelSize(normalizedRequest.size) || normalizedRequest.size.replace(/×/g, 'x');
-  }
-  if (Object.keys(googleConfig).length > 0) {
-    payload.extra_body = { google: { image_config: googleConfig } };
-  }
-
-  const imageInput = buildOpenAIImageInput(request.images);
-  if (imageInput) {
-    payload.image = imageInput;
-  }
-
-  const response = await fetchWithRetry(imageUndiciFetch, url, () => ({
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      ...(request.idempotencyKey
-        ? {
-            'Idempotency-Key': request.idempotencyKey,
-            'X-Idempotency-Key': request.idempotencyKey,
-          }
-        : {}),
-    },
-    body: JSON.stringify(payload),
-  }), GENERATION_POST_RETRY_OPTIONS);
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`OpenAI API 错误 (${response.status}): ${errorText}`);
-  }
-
-  const data: any = await response.json();
-  const imageData = data.data?.[0];
-
-  const resultUrl = pickGeneratedImage(data, imageData);
-  if (!resultUrl) throwMissingImage(data);
-
-  return {
-    type: 'gemini-image', // 统一类型
-    url: resultUrl,
-    cost: 0, // 由调用方设置
-  };
+  if (typeof item?.url === 'string' && /^https?:\/\//i.test(item.url)) return item.url;
+  throw new Error('Missing image in provider response');
 }

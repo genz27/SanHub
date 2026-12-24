@@ -7,19 +7,15 @@ import {
 } from './generation-cache';
 import { mapGenerationListRow } from './generation-row';
 import { ensureDatabase } from './ready';
-import { cache, CacheKeys, CacheTTL, withCache } from '../cache';
+import { CacheTTL, withCache } from '../cache';
 
-export async function getPendingGenerationsCount(): Promise<number> {
-  return withCache(CacheKeys.PENDING_COUNT, CacheTTL.PENDING_COUNT, async () => {
-    await ensureDatabase();
-    const db = getAdapter();
-
-    const [rows] = await db.execute(
-      `SELECT COUNT(1) as count FROM generations WHERE status IN ('pending', 'processing')`
-    );
-
-    return Number((rows as any[])[0]?.count || 0);
-  });
+export async function getPendingGenerationsCount(userId: string): Promise<number> {
+  await ensureDatabase();
+  const [rows] = await getAdapter().execute(
+    `SELECT COUNT(1) AS count FROM generations WHERE user_id = ? AND status IN ('pending', 'processing')`,
+    [userId]
+  );
+  return Number((rows as { count: number }[])[0]?.count || 0);
 }
 
 export type GenerationCancelTarget = {
@@ -60,10 +56,14 @@ export type GenerationMediaRecord = {
 };
 
 export async function getGenerationMedia(id: string): Promise<GenerationMediaRecord | null> {
-  const cacheKey = generationMediaCacheKey(id);
-  const cached = cache.get<GenerationMediaRecord>(cacheKey);
-  if (cached && Array.isArray(cached.referenceImages)) return cached;
+  return withCache(
+    generationMediaCacheKey(id),
+    media => media.resultUrl && !media.resultUrl.startsWith('data:') ? CacheTTL.USER_GENERATIONS : 0,
+    () => readGenerationMedia(id)
+  );
+}
 
+async function readGenerationMedia(id: string): Promise<GenerationMediaRecord | null> {
   await ensureDatabase();
   const db = getAdapter();
 
@@ -71,11 +71,11 @@ export async function getGenerationMedia(id: string): Promise<GenerationMediaRec
     `SELECT
        id, user_id, type, result_url,
        CASE
-         WHEN type NOT LIKE '%video%' THEN NULL
+         WHEN type <> 'sora-video' THEN NULL
          ELSE JSON_UNQUOTE(JSON_EXTRACT(params, '$.videoId'))
        END AS param_video_id,
        CASE
-         WHEN type NOT LIKE '%video%' THEN NULL
+         WHEN type <> 'sora-video' THEN NULL
          ELSE JSON_UNQUOTE(JSON_EXTRACT(params, '$.videoChannelId'))
        END AS param_video_channel_id,
        JSON_EXTRACT(params, '$.referenceImages') AS param_reference_images
@@ -97,11 +97,6 @@ export async function getGenerationMedia(id: string): Promise<GenerationMediaRec
     referenceImages: parseStoredReferenceImages(row.param_reference_images),
   };
 
-  // Skip data: payloads and empty URLs so memory stays bounded and 204s stay fresh.
-  if (record.resultUrl && !record.resultUrl.startsWith('data:')) {
-    cache.set(cacheKey, record, CacheTTL.USER_GENERATIONS);
-  }
-
   return record;
 }
 
@@ -120,8 +115,7 @@ export async function getGenerationStatus(id: string): Promise<Generation | null
         `SELECT
            id, user_id, type, status,
            CASE WHEN status = 'completed' THEN cost END AS cost,
-           CASE WHEN status = 'completed' THEN created_at END AS created_at,
-           CASE WHEN status = 'completed' THEN updated_at END AS updated_at,
+           created_at, updated_at,
            CASE
              WHEN status IN ('failed', 'cancelled') THEN error_message
            END AS error_message,

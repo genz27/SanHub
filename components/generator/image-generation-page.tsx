@@ -9,7 +9,6 @@ import {
   Loader2,
   AlertCircle,
   Sparkles,
-  Dices,
   Image as ImageIcon,
   ScanSearch,
 } from 'lucide-react';
@@ -24,7 +23,6 @@ import {
   ReferenceImageInput,
   type ReferenceImageItem,
 } from '@/components/generator/reference-image-input';
-import { useSiteConfig } from '@/components/providers/site-config-provider';
 import { CustomSelect } from '@/components/ui/select-custom';
 import type { ReusableImageReference } from '@/lib/generation-reference';
 import { fetchGenerationFeed } from '@/lib/generation-feed';
@@ -145,7 +143,6 @@ export function ImageGenerationPage({
 }: ImageGenerationPageProps) {
   const router = useRouter();
   const { update } = useSession();
-  const siteConfig = useSiteConfig();
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const refreshGenerationFeedRef = useRef<(includeUsage?: boolean) => Promise<void>>(async () => {});
   const lastFeedResyncAtRef = useRef(0);
@@ -910,10 +907,6 @@ export function ImageGenerationPage({
     return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   };
 
-  const getSubmissionFailureMessage = (result: PromiseRejectedResult) => {
-    return result.reason instanceof Error ? result.reason.message : '生成失败';
-  };
-
   const handleGenerate = async () => {
     if (submissionLockRef.current) return;
 
@@ -1041,63 +1034,6 @@ export function ImageGenerationPage({
       saveRegionDraftToIds,
     ]
   );
-
-  const handleGachaMode = async () => {
-    if (submissionLockRef.current) return;
-
-    const validationError = validateInput();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-
-    submissionLockRef.current = true;
-    setError('');
-    setSubmitting(true);
-
-    const taskPrompt = prompt.trim();
-
-    try {
-      const compressedImages = await compressImagesIfNeeded();
-      const batchRequestId = createClientRequestId();
-      const results = await Promise.allSettled(
-        Array.from({ length: 3 }, (_, index) =>
-          submitSingleTask(taskPrompt, compressedImages, `${batchRequestId}-${index}`)
-        )
-      );
-      const successfulCount = results.filter((result) => result.status === 'fulfilled').length;
-      const failedResult = results.find(
-        (result): result is PromiseRejectedResult => result.status === 'rejected'
-      );
-
-      if (successfulCount === 0) {
-        throw new Error(failedResult ? getSubmissionFailureMessage(failedResult) : '生成失败');
-      }
-
-      toast({
-        title: successfulCount === 3 ? '已提交 3 个任务' : `已提交 ${successfulCount} / 3 个任务`,
-        description:
-          successfulCount === 3
-            ? '抽卡模式启动，等待结果中...'
-            : failedResult
-              ? getSubmissionFailureMessage(failedResult)
-              : '部分任务提交失败，请稍后重试',
-      });
-
-      setDailyUsage((prev) => ({ ...prev, imageCount: prev.imageCount + successfulCount }));
-
-      if (!keepPrompt) {
-        setPrompt('');
-        clearImages();
-        onClearExternalReference?.();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '生成失败');
-    } finally {
-      submissionLockRef.current = false;
-      setSubmitting(false);
-    }
-  };
 
   const getCurrentResolutionDisplay = () => {
     if (!currentModel) return '';
@@ -1302,27 +1238,6 @@ export function ImageGenerationPage({
             )}
 
             <div className="ml-auto flex items-center gap-2">
-              {siteConfig.gachaEnabled && (
-                <button
-                  onClick={handleGachaMode}
-                  disabled={submitting || compressing}
-                  className={cn(
-                    'inline-flex h-9 items-center gap-2 rounded-lg border px-3.5 text-xs font-medium transition-all',
-                    submitting || compressing
-                      ? 'cursor-not-allowed border-border/70 bg-card/50 text-foreground/40'
-                      : 'border-amber-500/30 bg-amber-500/12 text-amber-200 hover:bg-amber-500/18'
-                  )}
-                  title="一次性提交 3 个相同参数的任务"
-                >
-                  {compressing || submitting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Dices className="h-4 w-4" />
-                  )}
-                  <span>抽卡 x3</span>
-                </button>
-              )}
-
               <button
                 onClick={handleGenerate}
                 disabled={submitting || compressing}

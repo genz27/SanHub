@@ -161,7 +161,7 @@ function mapImageModelRow(row: any): ImageModel {
     allowEmptyPrompt: Boolean(row.allow_empty_prompt),
     highlight: Boolean(row.highlight),
     enabled: Boolean(row.enabled),
-    costPerGeneration: row.cost_per_generation || 10,
+    costPerGeneration: row.cost_per_generation ?? 10,
     sortOrder: row.sort_order || 0,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -219,48 +219,66 @@ export async function getImageModel(id: string): Promise<ImageModel | null> {
 }
 
 // 创建图像模型
-export async function createImageModel(
-  model: Omit<ImageModel, 'id' | 'createdAt' | 'updatedAt'>
-): Promise<ImageModel> {
-  await ensureDatabase();
-  const db = getAdapter();
+type NewImageModel = Omit<ImageModel, 'id' | 'createdAt' | 'updatedAt'>;
 
-  const id = generateId();
-  const now = Date.now();
-
-  await db.execute(
-    `INSERT INTO image_models (
+function imageInsert(model: NewImageModel, id: string, now: number, skipExisting: boolean) {
+  const sql = `INSERT INTO image_models (
       id, channel_id, name, description, api_model, base_url, api_key,
       features, aspect_ratios, resolutions, image_sizes,
       default_aspect_ratio, default_image_size,
       requires_reference_image, allow_empty_prompt, highlight,
       enabled, cost_per_generation, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      model.channelId,
-      model.name,
-      model.description,
-      model.apiModel,
-      model.baseUrl || '',
-      model.apiKey || '',
-      JSON.stringify(model.features),
-      JSON.stringify(model.aspectRatios),
-      JSON.stringify(model.resolutions),
-      model.imageSizes ? JSON.stringify(model.imageSizes) : null,
-      model.defaultAspectRatio,
-      model.defaultImageSize || null,
-      model.requiresReferenceImage ? 1 : 0,
-      model.allowEmptyPrompt ? 1 : 0,
-      model.highlight ? 1 : 0,
-      model.enabled ? 1 : 0,
-      model.costPerGeneration,
-      model.sortOrder,
-      now,
-      now,
-    ]
-  );
+    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`;
+  const params = [
+    id,
+    model.channelId,
+    model.name,
+    model.description,
+    model.apiModel,
+    model.baseUrl || '',
+    model.apiKey || '',
+    JSON.stringify(model.features),
+    JSON.stringify(model.aspectRatios),
+    JSON.stringify(model.resolutions),
+    model.imageSizes ? JSON.stringify(model.imageSizes) : null,
+    model.defaultAspectRatio,
+    model.defaultImageSize || null,
+    model.requiresReferenceImage ? 1 : 0,
+    model.allowEmptyPrompt ? 1 : 0,
+    model.highlight ? 1 : 0,
+    model.enabled ? 1 : 0,
+    model.costPerGeneration,
+    model.sortOrder,
+    now,
+    now,
+  ];
+  if (skipExisting) {
+    params.push(model.apiModel, model.channelId);
+    return {
+      sql: sql + ` FROM image_channels c
+        LEFT JOIN image_models m ON m.channel_id = c.id AND m.api_model = ?
+        WHERE c.id = ? AND m.id IS NULL`,
+      params,
+    };
+  }
+  return { sql, params };
+}
 
+export async function importImageModels(models: NewImageModel[]): Promise<number> {
+  if (!models.length) return 0;
+  await ensureDatabase();
+  const now = Date.now();
+  const changes = await getAdapter().writeAtomically(models.map(model => imageInsert(model, generateId(), now, true)));
+  invalidateImageCatalogCache();
+  return changes.reduce((sum, rows) => sum + rows, 0);
+}
+
+export async function createImageModel(model: NewImageModel): Promise<ImageModel> {
+  await ensureDatabase();
+  const id = generateId();
+  const now = Date.now();
+  const { sql, params } = imageInsert(model, id, now, false);
+  await getAdapter().execute(sql, params);
   invalidateImageCatalogCache();
   return { ...model, id, createdAt: now, updatedAt: now };
 }

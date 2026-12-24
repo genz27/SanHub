@@ -129,9 +129,10 @@ function isRedirectStatus(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
-async function readResponseBuffer(response: Response, maxBytes: number): Promise<Buffer> {
+export async function readResponseBuffer(response: Response, maxBytes: number): Promise<Buffer> {
   const contentLength = response.headers.get('content-length');
   if (contentLength && Number(contentLength) > maxBytes) {
+    await response.body?.cancel();
     throw new Error('Response too large');
   }
 
@@ -160,7 +161,7 @@ async function readResponseBuffer(response: Response, maxBytes: number): Promise
     }
   }
 
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+  return Buffer.concat(chunks, total);
 }
 
 export async function fetchExternalBuffer(
@@ -191,6 +192,7 @@ export async function fetchExternalBuffer(
       const response = await fetchWithRetry(fetch, currentUrl.toString(), () => requestInit);
 
       if (isRedirectStatus(response.status)) {
+        await response.body?.cancel();
         const location = response.headers.get('location');
         if (!location) {
           throw new Error('Redirect without location');

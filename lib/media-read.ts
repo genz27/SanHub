@@ -17,6 +17,7 @@ export async function readMediaFile(
     const filename = identifier.startsWith('file:')
       ? identifier.slice(5)
       : path.basename(identifier);
+    if (!filename || path.basename(filename) !== filename || /[\\/:]/.test(filename)) return null;
     const filepath = path.join(MEDIA_DIR, filename);
     const buffer = await fsp.readFile(filepath);
     const ext = path.extname(filename).slice(1).toLowerCase();

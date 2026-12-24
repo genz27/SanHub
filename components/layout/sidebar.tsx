@@ -1,13 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   History,
   Settings,
   Shield,
-  LayoutGrid,
   Sparkles,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -18,20 +16,8 @@ interface SidebarProps {
   user: SafeUser;
 }
 
-const STATUS_POLL_MS = 15_000;
-
-function formatRelativeTime(timestamp: number | null): string {
-  if (!timestamp) return '未更新';
-  const deltaMs = Date.now() - timestamp;
-  if (deltaMs < 60_000) return '刚刚';
-  if (deltaMs < 60 * 60_000) return `${Math.floor(deltaMs / 60_000)}分钟前`;
-  if (deltaMs < 24 * 60 * 60_000) return `${Math.floor(deltaMs / (60 * 60_000))}小时前`;
-  return `${Math.floor(deltaMs / (24 * 60 * 60_000))}天前`;
-}
-
 const navItems = [
   { href: '/create', icon: Sparkles, label: '创作' },
-  { href: '/square', icon: LayoutGrid, label: '广场' },
   { href: '/history', icon: History, label: '历史' },
   { href: '/settings', icon: Settings, label: '设置' },
 ];
@@ -43,59 +29,10 @@ const adminItems = [
 export function Sidebar({ user }: SidebarProps) {
   const pathname = usePathname();
   const siteConfig = useSiteConfig();
-  const [pendingCount, setPendingCount] = useState<number | null>(null);
-  const [pendingUpdatedAt, setPendingUpdatedAt] = useState<number | null>(null);
-  const pendingUpdatedAtRef = useRef<number | null>(null);
-  const visibleNavItems = navItems.filter(
-    (item) => item.href !== '/square' || siteConfig.squareEnabled
-  );
-
-  const fetchPendingTasks = useCallback(async () => {
-    try {
-      const res = await fetch('/api/status/pending');
-      if (!res.ok) return;
-      const data = await res.json();
-      const count = Number(data?.data?.count);
-      setPendingCount(Number.isFinite(count) ? count : 0);
-      const updatedAt = Date.now();
-      pendingUpdatedAtRef.current = updatedAt;
-      setPendingUpdatedAt(updatedAt);
-    } catch (error) {
-      console.error('[Status Panel] Failed to fetch pending tasks:', error);
-    }
-  }, []);
-
-  useEffect(() => {
-    const poll = () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      void fetchPendingTasks();
-    };
-
-    poll();
-    const interval = setInterval(poll, STATUS_POLL_MS);
-    const onVisibility = () => {
-      if (document.hidden) return;
-      const lastUpdatedAt = pendingUpdatedAtRef.current;
-      if (lastUpdatedAt !== null && Date.now() - lastUpdatedAt < STATUS_POLL_MS) {
-        return;
-      }
-      void fetchPendingTasks();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [fetchPendingTasks]);
-
   return (
     <aside className="fixed left-0 top-14 bottom-0 w-56 bg-background border-r border-border hidden lg:flex flex-col">
       <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
-        <p className="text-[11px] font-medium text-muted-foreground px-2 py-2">
-          创作
-        </p>
-        {visibleNavItems.map((item) => {
+        {navItems.map((item) => {
           const isCreateEntry = item.href === '/create';
           const isActive = isCreateEntry
             ? pathname === '/create' || pathname === '/image' || pathname === '/video'
@@ -143,18 +80,6 @@ export function Sidebar({ user }: SidebarProps) {
           })}
         </div>
       )}
-
-      <div className="px-3 py-3 border-t border-border">
-        <div className="rounded-md border border-border bg-card px-3 py-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">进行中</span>
-            <span className="text-sm font-medium">{pendingCount ?? '--'}</span>
-          </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            更新于 {formatRelativeTime(pendingUpdatedAt)}
-          </p>
-        </div>
-      </div>
 
       <div className="p-3 border-t border-border">
         <div className="flex items-center justify-center gap-3">

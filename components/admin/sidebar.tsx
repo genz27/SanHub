@@ -11,7 +11,6 @@ import {
   X,
   Megaphone,
   Sparkles,
-  MessageSquare,
   Globe,
   Image,
   Video,
@@ -19,7 +18,6 @@ import {
   History,
   Ticket,
   UserPlus,
-  Coins
 } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -54,7 +52,6 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { href: '/admin/image-channels', label: '图像渠道', icon: Image, roles: ['admin'] },
       { href: '/admin/video-channels', label: '视频渠道', icon: Video, roles: ['admin'] },
-      { href: '/admin/models', label: '聊天模型', icon: MessageSquare, roles: ['admin'] },
     ],
   },
   {
@@ -62,7 +59,6 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { href: '/admin/redemption', label: '卡密管理', icon: Ticket, roles: ['admin', 'moderator'] },
       { href: '/admin/invites', label: '邀请码', icon: UserPlus, roles: ['admin'] },
-      { href: '/admin/pricing', label: '积分定价', icon: Coins, roles: ['admin'] },
     ],
   },
   {

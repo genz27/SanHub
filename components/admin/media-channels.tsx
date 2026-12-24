@@ -1,0 +1,286 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Plus, RefreshCw, Settings2 } from 'lucide-react';
+import { Modal } from '@/components/ui/modal';
+import { toast } from '@/components/ui/toaster';
+import {
+  apiBase, imageDefaults, modelKind, providers, supportsProvider, videoDefaults, type MediaKind,
+} from '@/lib/media-providers';
+import type { ImageModel, VideoModel } from '@/types';
+
+type Channel = {
+  id: string; type: string; name: string; baseUrl: string; hasApiKey: boolean; enabled: boolean;
+};
+type Model = (ImageModel | VideoModel) & { hasApiKey: boolean };
+type Save = (url: string, method: string, body?: object) => void;
+const input = 'mt-1.5 w-full min-w-0 rounded-lg border border-white/10 bg-background px-3 py-2.5 text-sm outline-none focus:border-white/40';
+const action = 'rounded-lg bg-white/[0.06] px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-40';
+const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-40';
+
+function report(error: unknown) {
+  toast({ title: error instanceof Error ? error.message : '请求失败', variant: 'destructive' });
+}
+
+async function request<T>(url: string, method = 'GET', body?: object): Promise<T> {
+  const response = await fetch(url, {
+    method, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '请求失败');
+  return data.data;
+}
+
+function Credentials({ record, provider, override = false }: {
+  record?: { baseUrl?: string; hasApiKey: boolean }; provider: string; override?: boolean;
+}) {
+  const [clear, setClear] = useState(false);
+  const cloud = provider === 'vertex';
+  return <>
+    <label className="block">API Base URL
+      <input className={input} type="url" name="baseUrl" required={!override}
+        defaultValue={record?.baseUrl || (override ? '' : providers[provider].baseUrl)}
+        placeholder={override ? '留空使用渠道地址' : 'https://api.example.com'} />
+    </label>
+    {cloud && <p className="text-xs leading-5 text-muted-foreground">
+      替换 PROJECT_ID。Nano Banana 3 使用 global，Veo 使用支持该模型的区域与对应域名。
+    </p>}
+    <label className="block">{cloud ? 'Google Cloud Access Token' : 'API Key'}
+      <input className={input} type="password" name="apiKey" autoComplete="new-password" disabled={clear}
+        required={!override && !record?.hasApiKey}
+        placeholder={record?.hasApiKey ? '已配置，留空保留原值' : override ? '留空使用渠道密钥' : '多个密钥用英文逗号分隔'} />
+    </label>
+    {override && record?.hasApiKey && <label className="flex items-center gap-2">
+      <input type="checkbox" name="clear" checked={clear} onChange={e => setClear(e.target.checked)} />
+      移除模型专用密钥，使用渠道密钥
+    </label>}
+  </>;
+}
+
+function endpointFields(form: FormData, type: string) {
+  const baseUrl = String(form.get('baseUrl') || '').trim();
+  if (baseUrl) apiBase(type, baseUrl);
+  const apiKey = String(form.get('apiKey') || '').trim();
+  return { baseUrl, apiKey: form.has('clear') ? '' : apiKey || undefined };
+}
+
+function Actions({ existing, remove, busy }: { existing?: string; remove: () => void; busy: boolean }) {
+  return <div className="flex items-center justify-between gap-3 pt-2">
+    <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={existing !== 'off'} />启用</label>
+    {existing && <button className="ml-auto text-xs text-red-400" type="button" disabled={busy} onClick={remove}>删除</button>}
+    <button className={primary} disabled={busy}>{busy ? '正在保存…' : '保存'}</button>
+  </div>;
+}
+
+function ChannelEditor({ kind, channel, save, busy }: {
+  kind: MediaKind; channel?: Channel; save: Save; busy: boolean;
+}) {
+  const [type, setType] = useState(channel?.type || 'meta');
+  const path = '/api/admin/' + kind + '-channels';
+  return <form className="space-y-4 text-sm" onSubmit={event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const fields = endpointFields(form, type);
+      if (channel?.hasApiKey && channel.baseUrl !== fields.baseUrl && !fields.apiKey &&
+          !confirm('地址已更改。确认允许新地址接收原有密钥？')) return;
+      save(path, channel ? 'PUT' : 'POST', {
+        ...fields, type, id: channel?.id, name: String(form.get('name')).trim(), enabled: form.has('enabled'),
+      });
+    } catch (error) { report(error); }
+  }}>
+    <label className="block">厂商协议
+      <select className={input} value={type} disabled={!!channel} onChange={e => setType(e.target.value)}>
+        {Object.entries(providers).filter(([, p]) => p[kind]).map(([id, p]) =>
+          <option value={id} key={id}>{p.label}</option>)}
+      </select>
+    </label>
+    <label className="block">渠道名称
+      <input name="name" className={input} required defaultValue={channel?.name} placeholder={providers[type].label} />
+    </label>
+    <Credentials key={type} record={channel} provider={type} />
+    <Actions existing={channel && (channel.enabled ? 'on' : 'off')} busy={busy} remove={() => {
+      if (confirm('确认删除此渠道及其所有模型？')) save(path + '?id=' + channel?.id, 'DELETE');
+    }} />
+  </form>;
+}
+
+function ModelEditor({ channel, kind, model, save, busy }: {
+  channel: Channel; kind: MediaKind; model?: Model; save: Save; busy: boolean;
+}) {
+  const [id, setId] = useState(model?.apiModel || '');
+  const path = '/api/admin/' + kind + '-models';
+  const defaults = kind === 'image' ? imageDefaults(channel.type, id) : videoDefaults(channel.type, id);
+  const spec = model || defaults;
+  return <form className="space-y-4 text-sm" onSubmit={event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const fields = endpointFields(form, channel.type);
+      if (fields.baseUrl && fields.baseUrl !== model?.baseUrl && !fields.apiKey &&
+          !confirm('确认允许此模型地址接收当前密钥？')) return;
+      const pricing = 'durations' in spec
+        ? { durations: spec.durations.map(d => ({ ...d, cost: Number(form.get(d.value)) })) }
+        : { costPerGeneration: Number(form.get('cost')) };
+      save(path, model ? 'PUT' : 'POST', {
+        ...(model ? {} : defaults), ...fields, ...pricing, id: model?.id, channelId: channel.id,
+        apiModel: id.trim(), name: String(form.get('name') || '').trim() || id.trim(),
+        enabled: form.has('enabled'),
+      });
+    } catch (error) { report(error); }
+  }}>
+    <label className="block">官方模型 ID
+      <input className={input} required value={id} readOnly={!!model} maxLength={200} onChange={e => setId(e.target.value)} />
+    </label>
+    <label className="block">显示名称
+      <input name="name" className={input} defaultValue={model?.name} placeholder={id} />
+    </label>
+    <Credentials record={model} provider={channel.type} override />
+    {'durations' in spec ? <div className="grid grid-cols-3 gap-2">{spec.durations.map(d =>
+      <label key={d.value}>{d.label} 积分
+        <input type="number" min="0" required name={d.value} className={input} defaultValue={d.cost} />
+      </label>)}</div> : <label className="block">每张积分
+      <input type="number" required min="0" className={input} name="cost" defaultValue={spec.costPerGeneration} />
+    </label>}
+    <Actions existing={model && (model.enabled ? 'on' : 'off')} busy={busy} remove={() => {
+      if (confirm('确认删除模型 ' + id + '？')) save(path + '?id=' + model?.id, 'DELETE');
+    }} />
+  </form>;
+}
+
+function ModelPicker({ channel, kind, models, save, busy }: {
+  channel: Channel; kind: MediaKind; models: Model[]; save: Save; busy: boolean;
+}) {
+  const [remote, setRemote] = useState<string[]>();
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [fetching, setFetching] = useState(false);
+  const [limit, setLimit] = useState(60);
+  const path = '/api/admin/' + kind + '-channels/models';
+  const available = remote ?? providers[channel.type][kind] ?? [];
+  const existing = useMemo(() => new Set(models.map(m => m.apiModel)), [models]);
+  const filtered = available.filter(id => id.toLowerCase().includes(query.trim().toLowerCase()));
+  const toggleSource = (ids?: string[]) => {
+    setRemote(ids);
+    setSelected([]);
+    setLimit(60);
+    setQuery('');
+  };
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <button className={action} disabled={fetching} onClick={() => {
+        setFetching(true);
+        request<string[]>(path + '?channelId=' + encodeURIComponent(channel.id))
+          .then(toggleSource).catch(report).finally(() => setFetching(false));
+      }}><RefreshCw className="mr-2 inline h-4 w-4" />{fetching ? '正在拉取…' : '拉取完整模型列表'}</button>
+      {remote && <button className={action} onClick={() => toggleSource()}>查看官方示例</button>}
+    </div>
+    <p className="text-xs text-muted-foreground">{remote
+      ? 'API 实际返回 ' + remote.length + ' 项。请核对所选模型的生成能力。'
+      : '官方模型示例，实际权限以 API 返回为准。也可以手动添加模型 ID。'}</p>
+    <input className={input} value={query} placeholder="搜索模型 ID" onChange={e => { setQuery(e.target.value); setLimit(60); }} />
+    <div className="flex items-center justify-between text-xs text-muted-foreground">
+      <button className={action} onClick={() => setSelected(filtered.filter(id =>
+        !existing.has(id) && modelKind(id) === kind).slice(0, 200))}>选择匹配的{kind === 'image' ? '图片' : '视频'}模型（最多 200 项）</button>
+      <button className={action} onClick={() => setSelected([])}>清空</button>
+    </div>
+    <div className="max-h-[40vh] divide-y divide-white/5 overflow-y-auto">
+      {filtered.slice(0, limit).map(id => {
+        const known = modelKind(id);
+        const disabled = existing.has(id) || !!known && known !== kind;
+        return <label key={id} className="flex items-center gap-3 py-3 text-sm">
+          <input type="checkbox" checked={selected.includes(id)} disabled={disabled}
+            onChange={e => setSelected(e.target.checked ? [...selected, id] : selected.filter(item => item !== id))} />
+          <span className="min-w-0 flex-1 break-all font-mono text-xs">{id}</span>
+          <span className="text-xs text-muted-foreground">{existing.has(id) ? '已添加' : known === 'video' ? '视频' : known === 'image' ? '图片' : known === 'other' ? '非媒体' : '待核对'}</span>
+        </label>;
+      })}
+      {filtered.length > limit && <button className={action} onClick={() => setLimit(limit + 60)}>加载更多</button>}
+    </div>
+    <button className={primary} disabled={busy || fetching || !selected.length || selected.length > 200}
+      onClick={() => save(path, 'POST', { channelId: channel.id, modelIds: selected })}>添加所选模型 ({selected.length})</button>
+  </div>;
+}
+
+export function MediaChannels({ kind }: { kind: MediaKind }) {
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
+  const [dialog, setDialog] = useState<{ title: string; view: 'channel' | 'list' | 'model'; channel?: Channel; model?: Model }>();
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const load = useCallback(async () => {
+    const path = '/api/admin/' + kind;
+    const [channels, models] = await Promise.all([
+      request<Channel[]>(path + '-channels'), request<Model[]>(path + '-models'),
+    ]);
+    setChannels(channels);
+    setModels(models);
+  }, [kind]);
+  useEffect(() => {
+    let disposed = false;
+    queueMicrotask(() => {
+      if (!disposed) void load().catch(report).finally(() => setLoading(false));
+    });
+    return () => { disposed = true; };
+  }, [load]);
+  const grouped = useMemo(() => {
+    const map = new Map<string, Model[]>();
+    for (const m of models) {
+      if (!map.has(m.channelId)) map.set(m.channelId, []);
+      map.get(m.channelId)!.push(m);
+    }
+    return map;
+  }, [models]);
+  const save: Save = (url, method, body) => {
+    if (busy) return;
+    setBusy(true);
+    void request(url, method, body).then(async () => {
+      setDialog(undefined);
+      toast({ title: '已更新' });
+      await load();
+    }).catch(report).finally(() => setBusy(false));
+  };
+  return <main className="mx-auto max-w-5xl space-y-5">
+    <div className="flex items-center justify-between">
+      <h1 className="text-xl font-semibold">{kind === 'image' ? '图片' : '视频'}渠道</h1>
+      <button className={primary} onClick={() => setDialog({ title: '添加渠道', view: 'channel' })}><Plus size={16} />添加渠道</button>
+    </div>
+    {loading ? <p>加载中…</p> : !channels.length
+      ? <p className="rounded-xl border border-white/10 p-8 text-center text-sm text-muted-foreground">添加渠道后，可按官方模型 ID 导入或手动配置。</p>
+      : <input className={input} placeholder="搜索已配置的模型" value={search} onChange={e => setSearch(e.target.value)} />}
+    {channels.map(channel => {
+      const list = grouped.get(channel.id) || [];
+      const supported = supportsProvider(channel.type, kind);
+      return <section className="rounded-xl border border-white/10 bg-card p-4" key={channel.id}>
+        <header className="flex flex-wrap items-center gap-2">
+          <div className="mr-auto min-w-0">
+            <h2 className="break-all font-medium">{channel.name} {!channel.enabled && '· 已停用'}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">{supported ? providers[channel.type].label : '旧协议，已停止生成'} · {list.length} 个模型</p>
+          </div>
+          {supported && <>
+            <button className={action} onClick={() => setDialog({ view: 'list', title: '导入模型', channel })}>导入模型</button>
+            <button className={action} onClick={() => setDialog({ view: 'model', title: '手动添加', channel })}>手动添加</button>
+            <button className={action} aria-label="编辑渠道" onClick={() => setDialog({ view: 'channel', title: '编辑渠道', channel })}><Settings2 size={16} /></button>
+          </>}
+        </header>
+        {supported && list.filter(m => (m.name + ' ' + m.apiModel).toLowerCase().includes(search.trim().toLowerCase())).map(model =>
+          <button key={model.id} className="mt-3 flex w-full items-center gap-3 border-t border-white/5 pt-3 text-left text-sm [content-visibility:auto]"
+            onClick={() => setDialog({ title: '编辑模型', view: 'model', channel, model })}>
+            <span className="min-w-0 flex-1 break-all">{model.name}
+              <span className="mt-1 block font-mono text-xs text-muted-foreground">{model.apiModel}</span>
+            </span>
+            <span className="text-xs text-muted-foreground">{!model.enabled ? '已停用' : model.hasApiKey || model.baseUrl ? '专用配置' : '沿用渠道'}</span>
+            <span>编辑</span>
+          </button>)}
+      </section>;
+    })}
+    <Modal open={!!dialog} title={dialog?.title || ''} onClose={() => { if (!busy) setDialog(undefined); }}>
+      {dialog?.view === 'channel' && <ChannelEditor kind={kind} channel={dialog.channel} busy={busy} save={save} />}
+      {dialog?.view === 'model' && dialog.channel && <ModelEditor kind={kind} channel={dialog.channel} model={dialog.model} busy={busy} save={save} />}
+      {dialog?.view === 'list' && dialog.channel && <ModelPicker kind={kind} channel={dialog.channel} models={grouped.get(dialog.channel.id) || []} busy={busy} save={save} />}
+    </Modal>
+  </main>;
+}

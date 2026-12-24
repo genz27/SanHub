@@ -1,5 +1,5 @@
 /* eslint-disable no-console */
-import type { DatabaseAdapter } from './db-adapter';
+import type { DatabaseAdapter, QueryResult, WriteStep } from './db-adapter';
 
 function parseIntegerEnv(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value || '', 10);
@@ -96,7 +96,7 @@ export class MySQLAdapter implements DatabaseAdapter {
 
   constructor() {
     const mysql = require('mysql2/promise');
-    const mysqlPoolSize = parseIntegerEnv(process.env.MYSQL_POOL_SIZE, 20);
+    const mysqlPoolSize = Math.max(1, parseIntegerEnv(process.env.MYSQL_POOL_SIZE, 20));
     const mysqlDatabase =
       process.env.MYSQL_DATABASE ||
       process.env.DB_NAME ||
@@ -116,7 +116,7 @@ export class MySQLAdapter implements DatabaseAdapter {
       database: mysqlDatabase,
       waitForConnections: true,
       connectionLimit: mysqlPoolSize,
-      queueLimit: 0,
+      queueLimit: mysqlPoolSize * 10,
       enableKeepAlive: true,
       keepAliveInitialDelay: 30000,
       namedPlaceholders: false,
@@ -137,11 +137,35 @@ export class MySQLAdapter implements DatabaseAdapter {
     );
   }
 
-  async execute(sql: string, params?: unknown[]): Promise<[unknown[], unknown]> {
+  async execute(sql: string, params?: unknown[]): Promise<QueryResult> {
     try {
       return await this.pool.execute(sql, params);
     } catch (error) {
       throw buildMySqlError(error);
+    }
+  }
+
+  async writeAtomically(steps: WriteStep[]): Promise<number[]> {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const changed: number[] = [];
+      for (const step of steps) {
+        const [result] = await connection.execute(step.sql, step.params);
+        changed.push(result.affectedRows);
+        if (step.requireChange && !result.affectedRows) throw new Error(step.requireChange);
+      }
+      await connection.commit();
+      return changed;
+    } catch (error) {
+      try {
+        await connection.rollback();
+      } catch {
+        connection.destroy();
+      }
+      throw buildMySqlError(error);
+    } finally {
+      connection.release();
     }
   }
 

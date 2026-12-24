@@ -1,8 +1,11 @@
+import { safeRecord, validEndpoint } from '@/lib/admin-media';
+import { supportsProvider } from '@/lib/media-providers';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import {
   getVideoChannels,
+  getVideoChannel,
   createVideoChannel,
   updateVideoChannel,
   deleteVideoChannel,
@@ -11,35 +14,8 @@ import type { VideoChannelType } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
-const VIDEO_CHANNEL_TYPES: VideoChannelType[] = [
-  'apexerapi',
-  'sora',
-  'openai-compatible',
-  'flow2api',
-  'grok2api',
-];
-
-const VIDEO_CHANNEL_TYPE_ALIASES: Record<string, VideoChannelType> = {
-  apexerapi: 'apexerapi',
-  apexer: 'apexerapi',
-  apexer_api: 'apexerapi',
-  sora: 'sora',
-  'openai-compatible': 'openai-compatible',
-  openai_compatible: 'openai-compatible',
-  openai: 'openai-compatible',
-  flow2api: 'flow2api',
-  flow2apiw: 'flow2api',
-  grok2api: 'grok2api',
-};
-
 function normalizeVideoChannelType(input: unknown): VideoChannelType | null {
-  if (typeof input !== 'string') return null;
-  const normalized = input.trim().toLowerCase();
-  return VIDEO_CHANNEL_TYPE_ALIASES[normalized] || null;
-}
-
-function buildTypeErrorMessage(): string {
-  return `无效的渠道类型，支持: ${VIDEO_CHANNEL_TYPES.join(', ')}`;
+  return typeof input === 'string' && supportsProvider(input, 'video') ? input as VideoChannelType : null;
 }
 
 export async function GET() {
@@ -50,7 +26,7 @@ export async function GET() {
     }
 
     const channels = await getVideoChannels();
-    return NextResponse.json({ success: true, data: channels });
+    return NextResponse.json({ success: true, data: channels.map(safeRecord) });
   } catch (error) {
     console.error('[API] Get video channels error:', error);
     return NextResponse.json(
@@ -74,8 +50,8 @@ export async function POST(request: NextRequest) {
     if (!name || !type) {
       return NextResponse.json({ error: '名称和类型必填' }, { status: 400 });
     }
-    if (!normalizedType) {
-      return NextResponse.json({ error: buildTypeErrorMessage() }, { status: 400 });
+    if (!normalizedType || !validEndpoint(normalizedType, body.baseUrl)) {
+      return NextResponse.json({ error: 'Invalid video provider' }, { status: 400 });
     }
 
     const channel = await createVideoChannel({
@@ -86,7 +62,7 @@ export async function POST(request: NextRequest) {
       enabled: enabled !== false,
     });
 
-    return NextResponse.json({ success: true, data: channel });
+    return NextResponse.json({ success: true, data: safeRecord(channel) });
   } catch (error) {
     console.error('[API] Create video channel error:', error);
     return NextResponse.json(
@@ -120,9 +96,16 @@ export async function PUT(request: NextRequest) {
     if (Object.prototype.hasOwnProperty.call(updates, 'type')) {
       const normalizedType = normalizeVideoChannelType((updates as { type?: unknown }).type);
       if (!normalizedType) {
-        return NextResponse.json({ error: buildTypeErrorMessage() }, { status: 400 });
+        return NextResponse.json({ error: 'Invalid video provider' }, { status: 400 });
       }
       normalizedUpdates.type = normalizedType;
+    }
+
+    if (updates.baseUrl !== undefined || updates.type !== undefined) {
+      const current = await getVideoChannel(id);
+      if (!current || !validEndpoint(updates.type ?? current.type, updates.baseUrl ?? current.baseUrl)) {
+        return NextResponse.json({ error: 'Invalid API endpoint' }, { status: 400 });
+      }
     }
 
     const channel = await updateVideoChannel(id, normalizedUpdates);
@@ -130,7 +113,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: '渠道不存在' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: channel });
+    return NextResponse.json({ success: true, data: safeRecord(channel) });
   } catch (error) {
     console.error('[API] Update video channel error:', error);
     return NextResponse.json(

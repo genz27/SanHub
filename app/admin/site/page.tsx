@@ -15,7 +15,7 @@ import {
   UserPlus,
   Zap,
 } from 'lucide-react';
-import type { ChatModel, ImageBucketConfig, SystemConfig } from '@/types';
+import type { ImageBucketConfig, SystemConfig } from '@/types';
 import { toast } from '@/components/ui/toaster';
 import { useSiteConfigRefresh } from '@/components/providers/site-config-provider';
 import { findBlockedWords } from '@/lib/prompt-blocklist-core';
@@ -122,7 +122,6 @@ function SiteConfigPageInner() {
   const searchParams = useSearchParams();
   const tab = parseSiteTab(searchParams.get('tab'));
   const [config, setConfig] = useState<SystemConfig | null>(null);
-  const [chatModels, setChatModels] = useState<ChatModel[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [blocklistTestInput, setBlocklistTestInput] = useState('');
@@ -134,17 +133,10 @@ function SiteConfigPageInner() {
 
   async function loadConfig() {
     try {
-      const [settingsRes, modelsRes] = await Promise.all([
-        fetch('/api/admin/settings', { cache: 'no-store' }),
-        fetch('/api/chat/models?all=true', { cache: 'no-store' }),
-      ]);
+      const settingsRes = await fetch('/api/admin/settings', { cache: 'no-store' });
       if (settingsRes.ok) {
         const data = await settingsRes.json();
         setConfig(data.data);
-      }
-      if (modelsRes.ok) {
-        const data = await modelsRes.json();
-        setChatModels(data.data || []);
       }
     } finally {
       setLoading(false);
@@ -343,47 +335,7 @@ function SiteConfigPageInner() {
       )}
 
       {tab === 'features' && (
-      <Card icon={LayoutGrid} title="功能与邀请码">
-        <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
-          <div>
-            <p className="text-sm text-foreground">广场功能</p>
-            <p className="mt-1 text-xs text-foreground/30">关闭后前端入口与接口都会同时禁用。</p>
-          </div>
-          <Switch
-            checked={config.featureFlags.squareEnabled}
-            onClick={() =>
-              patch((prev) => ({
-                ...prev,
-                featureFlags: {
-                  ...prev.featureFlags,
-                  squareEnabled: !prev.featureFlags.squareEnabled,
-                },
-              }))
-            }
-            color="bg-sky-500"
-          />
-        </div>
-
-        <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
-          <div>
-            <p className="text-sm text-foreground">抽卡模式</p>
-            <p className="mt-1 text-xs text-foreground/30">关闭后图片与视频创作页不再显示连抽入口。</p>
-          </div>
-          <Switch
-            checked={config.featureFlags.gachaEnabled}
-            onClick={() =>
-              patch((prev) => ({
-                ...prev,
-                featureFlags: {
-                  ...prev.featureFlags,
-                  gachaEnabled: !prev.featureFlags.gachaEnabled,
-                },
-              }))
-            }
-            color="bg-amber-500"
-          />
-        </div>
-
+      <Card icon={LayoutGrid} title="邀请码">
         <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
           <div>
             <p className="text-sm text-foreground">启用邀请码</p>
@@ -687,105 +639,7 @@ function SiteConfigPageInner() {
       )}
 
       {tab === 'moderation' && (
-      <Card icon={Shield} title="提示词处理">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
-            <div>
-              <p className="text-sm text-foreground">启用净化</p>
-              <p className="mt-1 text-xs text-foreground/30">先重写提示词。</p>
-            </div>
-            <Switch
-              checked={config.promptProcessing.filterEnabled}
-              onClick={() =>
-                patch((prev) => ({
-                  ...prev,
-                  promptProcessing: {
-                    ...prev.promptProcessing,
-                    filterEnabled: !prev.promptProcessing.filterEnabled,
-                  },
-                }))
-              }
-              color="bg-orange-500"
-            />
-          </div>
-          <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
-            <div>
-              <p className="text-sm text-foreground">启用翻译</p>
-              <p className="mt-1 text-xs text-foreground/30">翻译为稳定英文。</p>
-            </div>
-            <Switch
-              checked={config.promptProcessing.translateEnabled}
-              onClick={() =>
-                patch((prev) => ({
-                  ...prev,
-                  promptProcessing: {
-                    ...prev.promptProcessing,
-                    translateEnabled: !prev.promptProcessing.translateEnabled,
-                  },
-                }))
-              }
-              color="bg-sky-500"
-            />
-          </div>
-        </div>
-        <select
-          value={config.promptProcessing.filterModelId}
-          onChange={(event) =>
-            patch((prev) => ({
-              ...prev,
-              promptProcessing: { ...prev.promptProcessing, filterModelId: event.target.value },
-            }))
-          }
-          className="w-full rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-        >
-          <option value="">请选择净化模型</option>
-          {chatModels.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.name} ({model.modelId})
-            </option>
-          ))}
-        </select>
-        <textarea
-          value={config.promptProcessing.filterPrompt}
-          onChange={(event) =>
-            patch((prev) => ({
-              ...prev,
-              promptProcessing: { ...prev.promptProcessing, filterPrompt: event.target.value },
-            }))
-          }
-          rows={3}
-          placeholder="净化指令"
-          className="w-full resize-none rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-        />
-        <select
-          value={config.promptProcessing.translateModelId}
-          onChange={(event) =>
-            patch((prev) => ({
-              ...prev,
-              promptProcessing: { ...prev.promptProcessing, translateModelId: event.target.value },
-            }))
-          }
-          className="w-full rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-        >
-          <option value="">请选择翻译模型</option>
-          {chatModels.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.name} ({model.modelId})
-            </option>
-          ))}
-        </select>
-        <textarea
-          value={config.promptProcessing.translatePrompt}
-          onChange={(event) =>
-            patch((prev) => ({
-              ...prev,
-              promptProcessing: { ...prev.promptProcessing, translatePrompt: event.target.value },
-            }))
-          }
-          rows={3}
-          placeholder="翻译指令"
-          className="w-full resize-none rounded-lg border border-border/70 bg-card/60 px-4 py-3 text-foreground focus:outline-none"
-        />
+      <Card icon={Shield} title="提示词黑名单">
         <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/50 p-4">
           <div>
             <p className="text-sm text-foreground">启用黑名单</p>
