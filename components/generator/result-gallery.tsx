@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Maximize2,
@@ -15,6 +15,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
+import { resultRowHeights } from './result-rows';
 import { MediaPreview } from '@/components/ui/media-preview';
 import { useVideoHover } from '@/components/ui/video-playback';
 import type { Generation } from '@/types';
@@ -81,7 +82,69 @@ function openAssetInNewTab(url: string) {
 
 const isVideoGeneration = (gen: Generation) => gen.type.includes('video');
 
+const TASK_RATIO = 16 / 9;
+
+function initialRatio(generation: Generation) {
+  const [width, height] = (generation.params.aspectRatio || '').split(/[:x]/).map(Number);
+  const ratio = width / height;
+  return ratio > 0 && Number.isFinite(ratio) ? ratio : isVideoGeneration(generation) ? TASK_RATIO : 1;
+}
+
+function useResultRows(generations: Generation[], taskCount: number) {
+  const strip = useRef<HTMLDivElement>(null);
+  const empty = generations.length + taskCount === 0;
+  const [size, setSize] = useState({ width: 0, gap: 0, target: 0 });
+  const [measured, setMeasured] = useState(() => new Map<string, number>());
+
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.getBoundingClientRect().width;
+      const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
+      const target = window.matchMedia('(max-width: 640px)').matches
+        ? Math.min(width * 0.295, 118)
+        : Math.min(width * 0.4, Math.max(136, Math.min(window.innerHeight * 0.18, 176)));
+      setSize(last => last.width === width && last.gap === gap && last.target === target
+        ? last : { width, gap, target });
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [empty]);
+
+  useEffect(() => {
+    const ids = new Set(generations.map(item => item.id));
+    setMeasured(last => {
+      if (Array.from(last.keys()).every(id => ids.has(id))) return last;
+      return new Map(Array.from(last).filter(([id]) => ids.has(id)));
+    });
+  }, [generations]);
+
+  const onRatio = useCallback((id: string, value: number) => {
+    if (!Number.isFinite(value) || value <= 0) return;
+    setMeasured(last => last.get(id) === value ? last : new Map(last).set(id, value));
+  }, []);
+
+  const ratios = generations.map(item => measured.get(item.id) ?? initialRatio(item));
+  const all = new Array<number>(taskCount).fill(TASK_RATIO).concat(ratios);
+  const heights = resultRowHeights(all, size.width, size.gap, size.target);
+  return { strip, ratios, heights, onRatio };
+}
+
+function tileStyle(height: number | undefined, ratio = TASK_RATIO) {
+  return { '--tile-ratio': ratio, '--row-height': height ? `${height}px` : undefined } as CSSProperties;
+}
+
 interface GenerationResultCardProps {
+  ratio: number;
+  height?: number;
+  onRatio: (id: string, ratio: number) => void;
   generation: Generation;
   index: number;
   busyGenerationId: string | null;
@@ -93,6 +156,9 @@ interface GenerationResultCardProps {
 }
 
 const GenerationResultCard = memo(function GenerationResultCard({
+  ratio,
+  height,
+  onRatio,
   generation,
   index,
   busyGenerationId,
@@ -103,10 +169,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
   hasRegionDraft,
 }: GenerationResultCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [ratio, setRatio] = useState(() => {
-    const [w, h] = (generation.params.aspectRatio || '').split(/[:x]/).map(Number);
-    return w > 0 && h > 0 ? w / h : isVideoGeneration(generation) ? 16 / 9 : 1;
-  });
+  const reportRatio = useCallback((value: number) => onRatio(generation.id, value), [generation.id, onRatio]);
   const [hasRequestedMedia, setHasRequestedMedia] = useState(!deferMedia);
   const isVideo = isVideoGeneration(generation);
   const { playing, stop, handlers } = useVideoHover(isVideo);
@@ -151,16 +214,16 @@ const GenerationResultCard = memo(function GenerationResultCard({
     <div
       ref={cardRef}
       className="result-tile group relative cursor-pointer overflow-hidden rounded-lg border border-white/10 bg-white/[.025] transition-colors hover:border-white/50"
-      style={{ ...CARD_CONTAIN_STYLE, '--tile-ratio': ratio } as CSSProperties}
+      style={{ ...CARD_CONTAIN_STYLE, ...tileStyle(height, ratio) }}
       {...handlers}
     >
       {shouldLoadMedia && <MediaPreview item={generation} title={displayPromptTitle(generation.prompt)}
-        play={playing} onStop={stop} onRatio={setRatio} />}
-      <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-1 text-[10px] tabular-nums text-white/90 group-hover:opacity-0">
+        play={playing} onStop={stop} onRatio={reportRatio} />}
+      <span className="result-index absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-1 text-[10px] tabular-nums text-white/90 group-hover:opacity-0">
         #{index + 1}
       </span>
       {isVideo && !playing && <div className="pointer-events-none absolute inset-0 grid place-items-center">
-        <Play className="h-8 w-8 rounded-full border border-white/20 bg-black/40 p-2.5 text-white" />
+        <Play className="result-play h-8 w-8 rounded-full border border-white/20 bg-black/40 p-2.5 text-white" />
       </div>}
       {!isVideo && <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 pointer-events-none transition-all duration-300 bg-gradient-to-t from-background/40 via-transparent to-transparent">
         <div className="w-12 h-12 bg-background/85 border border-border/80 rounded-full flex items-center justify-center shadow-lg transform translate-y-2 group-hover:translate-y-0 transition-transform duration-300 backdrop-blur-sm">
@@ -174,7 +237,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
         className="absolute inset-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/80"
       />
       <div
-        className="absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-all duration-300"
+        className="result-actions absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-all duration-300"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-1.5">
@@ -224,7 +287,7 @@ const GenerationResultCard = memo(function GenerationResultCard({
           )}
         </div>
       </div>
-      <div className="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-background/90 via-background/40 to-transparent pointer-events-none">
+      <div className="result-caption absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-background/90 via-background/40 to-transparent pointer-events-none">
         <p className="text-xs text-foreground/90 font-medium truncate tracking-wide">
           {displayPromptTitle(generation.prompt)}
         </p>
@@ -277,6 +340,8 @@ export function ResultGallery({
   const totalCount = generations.length + activeTasks.length;
   const failedCount = failedTasks.length;
   const empty = totalCount === 0 && failedCount === 0;
+  const taskCount = activeTasks.length + failedCount;
+  const { strip, heights, ratios, onRatio } = useResultRows(generations, taskCount);
   const deferCompletedMedia = generations.length > 4;
 
   useEffect(() => {
@@ -352,22 +417,23 @@ export function ResultGallery({
               <p className="text-foreground/50 text-center text-xs sm:text-sm mt-1">提交任务后，可在这里查看进度和下载作品</p>
             </div>
           ) : (
-            <div className="result-strip flex flex-wrap content-start items-start gap-2.5">
+            <div ref={strip} className="result-strip flex flex-wrap content-start items-start gap-2.5">
               {/* 正在进行的任务 */}
-              {activeTasks.map((task) => (
+              {activeTasks.map((task, index) => (
                 <div
                   key={task.id}
+                  style={tileStyle(heights[index])}
                   className="result-tile group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-sky-500/30"
                 >
                   {/* 加载动画背景 */}
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-sky-500/10 to-emerald-500/10">
+                  <div className="task-status absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-sky-500/10 to-emerald-500/10">
                     <Loader2 className="w-8 h-8 text-foreground/60 animate-spin mb-2" />
                     <p className="text-xs text-foreground/60">
                       {task.status === 'processing' ? '生成中...' : '排队中...'}
                     </p>
                     {/* 进度显示 */}
                     {typeof task.progress === 'number' && task.progress > 0 && (
-                      <div className="mt-2 w-24">
+                      <div className="task-progress mt-2 w-24">
                         <div className="h-1.5 bg-card/60 rounded-full overflow-hidden">
                           <div 
                             className="h-full bg-foreground transition-all duration-300"
@@ -379,7 +445,7 @@ export function ResultGallery({
                     )}
                   </div>
                   {/* 任务类型标签 */}
-                  <div className="absolute top-2 left-2 px-2 py-1 bg-sky-500/50 rounded-md flex items-center gap-1">
+                  <div className="task-kind absolute top-2 left-2 px-2 py-1 bg-sky-500/50 rounded-md flex items-center gap-1">
                     {isTaskVideo(task) ? (
                       <>
                         <Play className="w-3 h-3 text-foreground" />
@@ -402,32 +468,33 @@ export function ResultGallery({
                     </button>
                   )}
                   {/* 提示词 */}
-                  <div className="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-background/80 via-background/30 to-transparent">
+                  <div className="task-caption result-caption absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-background/80 via-background/30 to-transparent">
                     <p className="text-xs text-foreground/80 truncate">{displayPromptTitle(task.prompt)}</p>
                   </div>
                 </div>
               ))}
 
               {/* 失败的任务 */}
-              {failedTasks.map((task) => (
+              {failedTasks.map((task, index) => (
                 <div
                   key={task.id}
+                  style={tileStyle(heights[activeTasks.length + index])}
                   className={`result-tile group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-red-500/30 ${
                     task.errorMessage ? 'cursor-pointer' : ''
                   }`}
                   onClick={() => task.errorMessage && setSelectedFailedTask(task)}
                 >
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-red-500/10">
+                  <div className="task-status absolute inset-0 flex flex-col items-center justify-center bg-red-500/10">
                     <AlertCircle className="w-8 h-8 text-red-300 mb-2" />
                     <p className="text-xs text-red-300">
                       {task.status === 'cancelled' ? '已取消' : '生成失败'}
                     </p>
                     {task.errorMessage && (
                       <>
-                        <p className="text-xs text-red-300/70 mt-1 px-4 text-center truncate max-w-full">
+                        <p className="task-error text-xs text-red-300/70 mt-1 px-4 text-center truncate max-w-full">
                           {task.errorMessage}
                         </p>
-                        <p className="text-[10px] text-red-300/50 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <p className="task-error text-[10px] text-red-300/50 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
                           点击查看详情
                         </p>
                       </>
@@ -445,7 +512,7 @@ export function ResultGallery({
                       <X className="w-3 h-3 text-foreground" />
                     </button>
                   )}
-                  <div className="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-background/80 via-background/30 to-transparent">
+                  <div className="task-caption result-caption absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-background/80 via-background/30 to-transparent">
                     <p className="text-xs text-foreground/80 truncate">{displayPromptTitle(task.prompt)}</p>
                   </div>
                 </div>
@@ -456,6 +523,9 @@ export function ResultGallery({
                 <GenerationResultCard
                   key={gen.id}
                   generation={gen}
+                  ratio={ratios[index]}
+                  height={heights[taskCount + index]}
+                  onRatio={onRatio}
                   index={index}
                   busyGenerationId={busyGenerationId}
                   deferMedia={deferCompletedMedia}

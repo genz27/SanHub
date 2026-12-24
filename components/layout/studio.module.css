@@ -21,15 +21,49 @@
 
 .shell :global(.result-strip) { container-type: inline-size; }
 .shell :global(.result-tile) {
-  --tile-height: min(40cqw, clamp(136px, 18dvh, 176px));
   --ratio: var(--tile-ratio, calc(16 / 9));
-  --tile-width: calc(var(--tile-height) * var(--ratio));
-  /* Pack at 88% of target height, then grow each row proportionally up to the target. */
-  flex: calc(var(--ratio) * 4) 0 calc(var(--tile-width) * .88);
+  --tile-width: calc(var(--row-height, min(40cqw, 160px)) * var(--ratio));
+  /* Reserve a subpixel per card before flex line breaking, then grow back to
+     the computed width. Fractional zoom must never push the last card down. */
+  flex: calc(var(--ratio) * 4) 0 calc(var(--tile-width) - .25px);
+  container-type: size;
   min-width: 0;
   max-width: min(100%, var(--tile-width));
   aspect-ratio: var(--ratio);
 }
-@media (max-width: 640px) {
-  .shell :global(.result-tile) { --tile-height: min(29.5cqw, 118px); }
+
+/* The same controls remain available in the lightbox on narrow portraits. */
+@container (max-width: 68px) {
+  .shell :global(.result-actions),
+  .shell :global(.result-caption) { display: none; }
+}
+@container (max-width: 116px) {
+  .shell :global(.result-index) { display: none; }
+}
+
+@container (max-height: 120px) {
+  .shell :global(.task-caption),
+  .shell :global(.task-error),
+  .shell :global(.task-kind) { display: none; }
+  .shell :global(.task-status) { flex-direction: row; gap: 6px; padding-inline: 8px 28px; }
+  .shell :global(.task-status > svg) { width: 16px; height: 16px; margin: 0; }
+  .shell :global(.task-progress) {
+    position: absolute;
+    inset: auto 8px 5px;
+    width: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .shell :global(.task-progress > div) { flex: 1; }
+  .shell :global(.task-progress > p) { margin: 0; }
+}
+@container (max-height: 80px) {
+  .shell :global(.result-caption),
+  .shell :global(.result-actions),
+  .shell :global(.result-index),
+  .shell :global(.task-status > svg) { display: none; }
+  .shell :global(.result-play) { width: 24px; height: 24px; padding: 6px; }
+  .shell :global(.task-status) { padding-bottom: 10px; }
+  .shell :global(.task-progress) { bottom: 1px; }
 }
