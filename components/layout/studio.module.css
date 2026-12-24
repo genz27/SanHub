@@ -15,7 +15,7 @@
 
 @media (max-width: 1023px) {
   .shell :global(.create-workspace) {
-    min-height: calc(100dvh - 164px - env(safe-area-inset-bottom));
+    min-height: 100%;
   }
 }
 

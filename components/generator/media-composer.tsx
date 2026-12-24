@@ -232,15 +232,15 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
           </>}
         </div>
       ) : (
-      <fieldset className="min-w-0 space-y-2.5 p-3 disabled:opacity-60" disabled={busy}>
+      <fieldset className="min-w-0 space-y-2 p-2 min-[361px]:space-y-2.5 min-[361px]:p-3 disabled:opacity-60" disabled={busy}>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 sm:max-w-xs">
             <CustomSelect value={modelKey(selected)} options={options} disabled={busy} placeholder="选择模型"
               className="py-1.5 text-xs" onValueChange={choose} />
           </div>
-          {limits && limits.videos > 0 && <details key={modelKey(selected)} className="group relative text-[11px] text-muted-foreground">
+          {limits && limits.videos > 0 && <details key={modelKey(selected)} className="max-lg:contents lg:relative text-[11px] text-muted-foreground">
             <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">素材要求</summary>
-            <div className="absolute right-0 bottom-full z-30 mb-2 w-64 max-h-[40vh] overflow-y-auto max-w-[78vw] space-y-1.5 rounded-xl border bg-card p-3 text-xs leading-5 shadow-xl sm:left-0">
+            <div className="max-lg:basis-full space-y-1.5 rounded-xl border bg-card p-3 text-xs leading-5 lg:absolute lg:left-0 lg:bottom-full lg:z-30 lg:mb-2 lg:w-64 lg:max-h-[40dvh] lg:overflow-y-auto lg:shadow-xl">
               <p className="text-foreground">最多 {maxImages} 张图、{limits.videos} 段视频</p>
               {limits.fps ? <>
                 <p>MP4 / MOV，恒定 24 fps，每段至少 4 秒，合计最多 30 秒。请移除旋转信息。</p>
@@ -288,7 +288,7 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
           </div>
         </div>
         {editing && <p className="text-[11px] text-muted-foreground">沿用原片比例与时长，按覆盖原片时长的最小档位计费</p>}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 min-[361px]:gap-x-3">
           {inheritRatio && !editing && <span className="text-xs text-muted-foreground">沿用参考图比例</span>}
           {!inheritRatio && <OutputChoice label="比例" value={ratio || ''} onChange={setRatio} options={ratioOptions} />}
           {pixelLimits && custom && <div className="flex flex-wrap items-center gap-1.5 text-xs">
