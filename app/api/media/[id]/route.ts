@@ -8,6 +8,7 @@ import { getUserById } from '@/lib/db/user-session';
 import { byteRange, streamMediaFile } from '@/lib/media-stream';
 import { getGenerationMedia } from '@/lib/db/generation-lookup-reads';
 
+const SUPPORTED_MEDIA = /^(?:image\/(?:png|webp|gif|bmp|avif|jpe?g)|video\/(?:mp4|webm|quicktime))$/i;
 const MEDIA_CACHE_CONTROL = 'private, no-cache, must-revalidate';
 const UNCACHED_RESPONSE_HEADERS = { 'Cache-Control': 'no-store' };
 
@@ -85,6 +86,14 @@ export async function GET(
     const mimeType = match[1];
     const base64Data = match[2];
     const buffer = Buffer.from(base64Data, 'base64');
+    if (request.nextUrl.searchParams.get('preview') === '1' && request.nextUrl.searchParams.get('download') !== '1') {
+      if (!SUPPORTED_MEDIA.test(mimeType)) {
+        return uncachedResponse('Unsupported media', 415);
+      }
+      if (buffer.length > 24 * 1024 * 1024) return uncachedResponse('Preview unavailable', 413);
+      const { localPreview } = await import('@/lib/media-preview');
+      return localPreview(buffer, buildMediaETag(id, buffer.length, mimeType));
+    }
     
     return createMediaResponse(request, buffer, mimeType, id,
       request.nextUrl.searchParams.get('download') === '1' ? 'sanhub-' + id : undefined);
@@ -191,7 +200,7 @@ function createMediaResponse(
   cacheKey: string,
   downloadName?: string
 ): NextResponse {
-  if (!/^(?:image\/(?:png|webp|gif|bmp|avif|jpe?g)|video\/(?:mp4|webm|quicktime))$/i.test(contentType)) {
+  if (!SUPPORTED_MEDIA.test(contentType)) {
     return uncachedResponse('Unsupported media', 415);
   }
   const etag = buildMediaETag(cacheKey, buffer.length, contentType);

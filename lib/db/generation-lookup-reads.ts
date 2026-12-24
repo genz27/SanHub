@@ -123,6 +123,8 @@ export async function getGenerationStatus(id: string): Promise<Generation | null
              WHEN status <> 'completed' THEN NULL
              WHEN result_url IS NULL OR result_url = '' THEN NULL
              WHEN LEFT(result_url, 5) = 'file:' THEN 'local'
+             WHEN LEFT(result_url, 10) = '/cache/s3?' THEN 'bucket'
+             WHEN LEFT(result_url, 5) = 'data:' THEN 'embedded'
              ELSE ''
            END AS result_url,
            CASE
