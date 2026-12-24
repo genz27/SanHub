@@ -21,10 +21,15 @@
 
 .shell :global(.result-strip) { container-type: inline-size; }
 .shell :global(.result-tile) {
-  height: min(40cqw, clamp(128px, 17dvh, 166px));
-  max-width: 100%;
-  flex: none;
+  --tile-height: min(40cqw, clamp(128px, 17dvh, 166px));
+  --ratio: var(--tile-ratio, calc(16 / 9));
+  --tile-width: calc(var(--tile-height) * var(--ratio));
+  /* Pack at 88% of target height, then grow each row proportionally up to the target. */
+  flex: calc(var(--ratio) * 4) 0 calc(var(--tile-width) * .88);
+  min-width: 0;
+  max-width: min(100%, var(--tile-width));
+  aspect-ratio: var(--ratio);
 }
 @media (max-width: 640px) {
-  .shell :global(.result-tile) { height: min(28cqw, 112px); }
+  .shell :global(.result-tile) { --tile-height: min(28cqw, 112px); }
 }

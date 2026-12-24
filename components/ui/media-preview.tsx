@@ -3,16 +3,18 @@
 
 import { memo, useState } from 'react';
 import { ImageOff } from 'lucide-react';
+import { GalleryVideo } from './video-playback';
 import type { Generation } from '@/types';
 
 interface PreviewProps {
   item: Generation;
   title: string;
-  play?: boolean;
+  play: boolean;
+  onStop: () => void;
   onRatio?: (value: number) => void;
 }
 
-export const MediaPreview = memo(function MediaPreview({ item, title, play, onRatio }: PreviewProps) {
+export const MediaPreview = memo(function MediaPreview({ item, title, play, onStop, onRatio }: PreviewProps) {
   const [original, setOriginal] = useState(false);
   const [failed, setFailed] = useState(false);
   const video = item.type.includes('video');
@@ -32,17 +34,12 @@ export const MediaPreview = memo(function MediaPreview({ item, title, play, onRa
         onError={() => thumbnail ? setOriginal(true) : setFailed(true)} />
     )}
     {video && (play || !thumbnail) && (
-      <video src={item.resultUrl + '#t=0.08'} className={style}
-        muted playsInline loop preload="metadata" aria-label={title}
-        ref={node => {
-          if (!node) return;
-          if (play) void node.play().catch(() => {});
-          else if (!node.paused) node.pause();
-        }}
-        onLoadedMetadata={({ currentTarget: clip }) => {
-          if (clip.videoHeight) onRatio?.(clip.videoWidth / clip.videoHeight);
-        }}
-        onError={() => { if (!thumbnail) setFailed(true); }} />
+      <GalleryVideo mode="preview" src={item.resultUrl + '#t=0.08'} className={style}
+        label={title} playing={play} onStop={onStop} onRatio={onRatio}
+        onError={() => {
+          onStop();
+          if (!thumbnail) setFailed(true);
+        }} />
     )}
   </>;
 });

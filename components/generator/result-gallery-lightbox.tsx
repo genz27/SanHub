@@ -15,6 +15,7 @@ import {
 import type { Generation } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { toast } from '@/components/ui/toaster';
+import { GalleryVideo } from '@/components/ui/video-playback';
 import { displayPromptTitle, isRegionEditPrompt } from '@/lib/region-edit-document';
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
 import { referenceAction, ReferenceCounts } from '@/components/history/reuse-reference';
@@ -126,13 +127,10 @@ export function ResultGalleryLightbox({
 
               <div className="flex flex-1 min-h-0 items-center justify-center bg-background/40 p-3 md:p-6">
                 {isVideoGeneration(selected) ? (
-                  <video
+                  <GalleryVideo
                     src={selected.resultUrl}
                     className="max-h-full max-w-full rounded-xl border border-border/70 object-contain"
-                    controls
-                    autoPlay
-                    playsInline
-                    loop
+                    mode="detail"
                   />
                 ) : (
                   <img
