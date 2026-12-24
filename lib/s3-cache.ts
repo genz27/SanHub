@@ -104,9 +104,14 @@ export function bucketPointer(value: string, id: string) {
   return { key, bucket };
 }
 
-export async function fetchBucketObject(pointer: { key: string; bucket: string }, request: Request) {
+export async function resolveObjectBucket(pointer: { key: string; bucket: string }) {
   const bucket = await resolveS3CacheBucket(pointer.bucket);
   if (!bucket || !isS3CacheKeyAllowed(bucket, pointer.key)) throw new Error('Unavailable bucket');
+  return bucket;
+}
+
+export async function fetchBucketObject(pointer: { key: string; bucket: string }, request: Request) {
+  const bucket = await resolveObjectBucket(pointer);
   const [{ GetObjectCommand, HeadObjectCommand }, client] = await Promise.all([loadS3Sdk(), getS3Client(bucket)]);
   const options = { abortSignal: request.signal };
   const input = { Bucket: bucket.bucketName, Key: pointer.key };
@@ -121,6 +126,7 @@ export async function fetchBucketObject(pointer: { key: string; bucket: string }
     ? await client.send(new HeadObjectCommand(params), options)
     : await client.send(new GetObjectCommand(params), options);
   const headers = new Headers({ 'Content-Type': result.ContentType || 'application/octet-stream' });
+  headers.set('Accept-Ranges', 'bytes');
   if (result.ETag) headers.set('ETag', result.ETag);
   if (result.ContentRange) headers.set('Content-Range', result.ContentRange);
   if (result.ContentLength !== undefined) headers.set('Content-Length', String(result.ContentLength));

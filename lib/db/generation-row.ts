@@ -40,6 +40,8 @@ export function generationListColumns(
   CASE
     WHEN result_url IS NULL OR result_url = '' THEN NULL
     WHEN LEFT(result_url, 5) = 'file:' THEN 'local'
+    WHEN LEFT(result_url, 10) = '/cache/s3?' THEN 'bucket'
+    WHEN LEFT(result_url, 5) = 'data:' THEN 'embedded'
     ELSE ''
   END AS result_url,
   ${generationMetadataColumns()}
@@ -70,7 +72,7 @@ export function mapGenerationListRow(row: any, userId?: string): Generation {
     prompt: row.prompt,
     params: {
       aspectRatio: row.param_aspect_ratio || undefined,
-      ...(rawUrl === 'local' ? { previewUrl: `/api/media/${row.id}?preview=1` } : {}),
+      ...(['local', 'bucket', 'embedded'].includes(rawUrl) ? { previewUrl: `/api/media/${row.id}?preview=1` } : {}),
       modelId: row.param_model_id || undefined,
       model: row.param_model || undefined,
       modelName: row.param_model_name || undefined,

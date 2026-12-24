@@ -42,6 +42,12 @@ export async function streamProtectedMedia(request: Request, value: string, id: 
   if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return new Response(null, { status: 416, headers });
   try {
     const pointer = bucketPointer(value, id);
+    if (pointer && !service) {
+      const { bucketMedia } = await import('./bucket-preview');
+      const response = await bucketMedia(request, pointer, id, video, headers);
+      if (response) return response;
+      headers.set('X-SanHub-Media', 'MISS');
+    }
     const upstream = pointer ? await fetchBucketObject(pointer, request) : await openExternalMedia(value, request);
     const { status, body } = upstream;
     for (const name of contentHeaders) {

@@ -21,7 +21,7 @@
 
 .shell :global(.result-strip) { container-type: inline-size; }
 .shell :global(.result-tile) {
-  --tile-height: min(40cqw, clamp(128px, 17dvh, 166px));
+  --tile-height: min(40cqw, clamp(136px, 18dvh, 176px));
   --ratio: var(--tile-ratio, calc(16 / 9));
   --tile-width: calc(var(--tile-height) * var(--ratio));
   /* Pack at 88% of target height, then grow each row proportionally up to the target. */
@@ -31,5 +31,5 @@
   aspect-ratio: var(--ratio);
 }
 @media (max-width: 640px) {
-  .shell :global(.result-tile) { --tile-height: min(28cqw, 112px); }
+  .shell :global(.result-tile) { --tile-height: min(29.5cqw, 118px); }
 }

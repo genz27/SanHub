@@ -1,3 +1,4 @@
+import { invalidateBucketMedia } from '../bucket-cache';
 import { cache, CacheKeys } from '../cache';
 
 export function generationStatusCacheKey(id: string): string {
@@ -11,12 +12,14 @@ export function generationMediaCacheKey(id: string): string {
 export function invalidateGenerationLookups(ids?: string[]): void {
   if (ids && ids.length > 0) {
     for (const id of ids) {
+      invalidateBucketMedia(id);
       cache.delete(generationStatusCacheKey(id));
       cache.delete(generationMediaCacheKey(id));
     }
     return;
   }
 
+  invalidateBucketMedia();
   cache.deleteByPrefix(generationStatusCacheKey(''));
   cache.deleteByPrefix(generationMediaCacheKey(''));
 }

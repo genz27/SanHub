@@ -34,7 +34,7 @@ export const MediaPreview = memo(function MediaPreview({ item, title, play, onSt
         onError={() => thumbnail ? setOriginal(true) : setFailed(true)} />
     )}
     {video && (play || !thumbnail) && (
-      <GalleryVideo mode="preview" src={item.resultUrl + '#t=0.08'} className={style}
+      <GalleryVideo mode="preview" src={item.resultUrl} poster={thumbnail || undefined} className={style}
         label={title} playing={play} onStop={onStop} onRatio={onRatio}
         onError={() => {
           onStop();
@@ -43,3 +43,21 @@ export const MediaPreview = memo(function MediaPreview({ item, title, play, onSt
     )}
   </>;
 });
+
+export function DetailImage({ item, className, title }: Pick<PreviewProps, 'item' | 'title'> & { className: string }) {
+  const [loaded, setLoaded] = useState('');
+  const [failed, setFailed] = useState('');
+  const pending = !!item.params.previewUrl && loaded !== item.resultUrl;
+  return (
+    <div className="relative grid h-full w-full min-h-0 min-w-0 place-items-center">
+      {pending && <img src={item.params.previewUrl} alt="" aria-hidden="true"
+        className={className + ' absolute inset-0 m-auto'} decoding="async" />}
+      <img src={item.resultUrl} alt={title} decoding="async"
+        className={className + ' absolute inset-0 m-auto' + (pending ? ' opacity-0' : '')}
+        onLoad={() => setLoaded(item.resultUrl)} onError={() => setFailed(item.resultUrl)} />
+      {failed === item.resultUrl && <span role="status" className="absolute bottom-2 rounded-lg bg-background/90 px-3 py-2 text-xs">
+        原图暂时无法加载
+      </span>}
+    </div>
+  );
+}

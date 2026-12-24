@@ -58,6 +58,7 @@ type VideoProps = {
   src: string;
   className: string;
   label?: string;
+  poster?: string;
   onRatio?: (ratio: number) => void;
   onError?: () => void;
 } & ({ mode: 'preview'; playing: boolean; onStop: () => void } | { mode: 'detail' });
@@ -105,7 +106,8 @@ export function GalleryVideo(props: VideoProps) {
 
   return (
     <video key={src} ref={attach} src={src} className={className} aria-label={label}
-      controls={!preview} muted={preview} playsInline preload="metadata"
+      controls={!preview} muted={preview} playsInline poster={props.poster}
+      preload={props.poster ? 'none' : 'metadata'}
       disablePictureInPicture={preview}
       onVolumeChange={preview ? e => silence(e.currentTarget) : undefined}
       onEnded={stop} onError={onError}
