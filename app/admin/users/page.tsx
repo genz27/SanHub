@@ -61,17 +61,13 @@ export default function UsersPage() {
   };
 
   const latest = useListRequest();
-  const loadUsers = useCallback(async (nextPage = 1, reset = false) => {
+  const loadUsers = useCallback(async (nextPage = 1) => {
     latest.current?.abort();
     const controller = new AbortController();
     latest.current = controller;
     const { signal } = controller;
     try {
-      if (reset) {
-        setLoading(true);
-      } else {
-        setFetching(true);
-      }
+      setFetching(true);
 
       const params = new URLSearchParams();
       params.set('page', String(nextPage));
@@ -104,7 +100,7 @@ export default function UsersPage() {
 
   useEffect(() => {
     const handle = setTimeout(() => {
-      void loadUsers(1, true);
+      void loadUsers(1);
     }, 300);
     const current = latest;
     return () => { clearTimeout(handle); current.current?.abort(); };
@@ -279,7 +275,7 @@ export default function UsersPage() {
           page={page}
           pageSize={USERS_PAGE_SIZE}
           total={total}
-          onPageChange={(nextPage) => void loadUsers(nextPage, false)}
+          onPageChange={(nextPage) => void loadUsers(nextPage)}
           loading={fetching}
         />
       )}

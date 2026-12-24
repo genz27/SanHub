@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
+import { CustomSelect } from '@/components/ui/select-custom';
 import { toast } from '@/components/ui/toaster';
 import {
   apiBase, imageDefaults, modelKind, providers, supportsProvider, videoDefaults, type MediaKind,
@@ -91,12 +92,19 @@ function ChannelEditor({ kind, channel, save, busy }: {
       });
     } catch (error) { report(error); }
   }}>
-    <label className="block">厂商协议
-      <select className={input} value={type} disabled={!!channel} onChange={e => setType(e.target.value)}>
-        {Object.entries(providers).filter(([, p]) => p[kind]).map(([id, p]) =>
-          <option value={id} key={id}>{p.label}</option>)}
-      </select>
-    </label>
+    <div>
+      厂商协议
+      <CustomSelect
+        label="厂商协议"
+        className="mt-1.5 min-h-[46px] w-full px-4"
+        value={type}
+        disabled={!!channel}
+        onValueChange={setType}
+        options={Object.entries(providers)
+          .filter(([, provider]) => provider[kind])
+          .map(([value, provider]) => ({ value, label: provider.label }))}
+      />
+    </div>
     <label className="block">渠道名称
       <input name="name" className={input} required defaultValue={channel?.name} placeholder={providers[type].label} />
     </label>

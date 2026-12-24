@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowUpDown, Check, Edit2, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
 import { toast } from '@/components/ui/toaster';
+import { CustomSelect } from '@/components/ui/select-custom';
 import { cn, formatDate } from '@/lib/utils';
 import type { WorkspaceSummary } from '@/types';
 
@@ -12,6 +13,10 @@ type SortOrder = 'asc' | 'desc';
 
 const RENDER_INITIAL = 12;
 const RENDER_BATCH = 12;
+const workspaceSortOptions = [
+  { value: 'updated', label: '按最近更新' },
+  { value: 'created', label: '按创建时间' },
+];
 
 export default function WorkspaceListPage() {
   const router = useRouter();
@@ -187,14 +192,13 @@ export default function WorkspaceListPage() {
           />
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <select
+          <CustomSelect
+            label="工作空间排序"
             value={sort}
-            onChange={(e) => setSort(e.target.value as SortKey)}
-            className="w-full sm:w-auto px-3 py-2.5 rounded-lg bg-card/60 border border-border/70 text-foreground text-sm focus:outline-none focus:border-border"
-          >
-            <option value="updated">按最近更新</option>
-            <option value="created">按创建时间</option>
-          </select>
+            options={workspaceSortOptions}
+            onValueChange={value => setSort(value as SortKey)}
+            className="w-full sm:w-36 py-2.5"
+          />
           <button
             onClick={() => setOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
             className="w-full sm:w-auto px-3 py-2.5 rounded-lg bg-card/60 border border-border/70 text-foreground/70 hover:text-foreground hover:border-border transition"

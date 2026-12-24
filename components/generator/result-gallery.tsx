@@ -288,6 +288,7 @@ export function ResultGallery({
   
   const totalCount = generations.length + activeTasks.length;
   const failedCount = failedTasks.length;
+  const empty = totalCount === 0 && failedCount === 0;
   const deferCompletedMedia = generations.length > 4;
 
   useEffect(() => {
@@ -353,9 +354,9 @@ export function ResultGallery({
           </div>
         </div>
 
-        <div className="p-2.5 sm:p-3 flex-1 overflow-y-auto overscroll-contain min-h-0 [contain:layout_paint] [scrollbar-gutter:stable]">
-          {totalCount === 0 && failedTasks.length === 0 ? (
-            <div className="h-full min-h-20 max-h-64 flex flex-col items-center justify-center border border-dashed border-border/70 rounded-xl">
+        <div className={`p-2.5 sm:p-3 flex-1 overflow-y-auto overscroll-contain min-h-0 [contain:layout_paint] ${empty ? '' : '[scrollbar-gutter:stable]'}`}>
+          {empty ? (
+            <div className="h-full min-h-20 flex flex-col items-center justify-center border border-dashed border-border/70 rounded-xl">
               <div className="w-12 h-12 bg-card/60 rounded-2xl hidden sm:flex items-center justify-center mb-2">
                 <ImageIcon className="w-8 h-8 text-foreground/30" />
               </div>

@@ -1,5 +1,6 @@
 'use client';
 import { Eye, EyeOff } from 'lucide-react';
+import { CustomSelect } from '@/components/ui/select-custom';
 
 interface ChannelFormFieldsProps {
   name: string;
@@ -33,12 +34,14 @@ export function ChannelFormFields({
           <input type="text" value={name} onChange={(e) => onNameChange(e.target.value)} placeholder="渠道名称" className={`w-full px-4 py-3 bg-card/60 border border-border/70 rounded-xl text-foreground placeholder:text-foreground/30 focus:outline-none transition-colors ${nameError ? 'border-red-500 focus:border-red-500' : 'border-border/70 focus:border-border'}`} />
         </div>
         <div className="space-y-2">
-          <label className="text-sm text-foreground/70">类型 *</label>
-          <select value={type} onChange={(e) => onTypeChange(e.target.value)} className="w-full px-4 py-3 bg-card/60 border border-border/70 rounded-xl text-foreground focus:outline-none focus:border-border">
-            {typeOptions.map((t) => (
-              <option key={t.value} value={t.value} className="bg-card/95">{t.label}{t.description ? ` - ${t.description}` : ''}</option>
-            ))}
-          </select>
+          <span className="text-sm text-foreground/70">类型 *</span>
+          <CustomSelect
+            label="渠道类型"
+            value={type}
+            options={typeOptions}
+            onValueChange={onTypeChange}
+            className="min-h-[50px] w-full px-4 py-3"
+          />
         </div>
         <div className="space-y-2">
           <label className="text-sm text-foreground/70">Base URL</label>

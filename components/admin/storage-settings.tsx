@@ -1,6 +1,7 @@
 'use client';
 
 import { Plus, Trash2 } from 'lucide-react';
+import { CustomSelect } from '@/components/ui/select-custom';
 import type { ImageBucketConfig, ImageStorageConfig } from '@/types';
 import { awsEndpoint, LOCAL_STORAGE_ID, STORAGE_PRESETS, type BucketPreset } from '@/lib/storage-presets';
 
@@ -107,18 +108,23 @@ export function StorageSettings({
 
   return (
     <fieldset className="min-w-0 space-y-4" disabled={disabled}>
-      <label className="block text-sm text-foreground/80">
+      <div className="min-w-0 text-sm text-foreground/80">
         图片和视频保存位置
-        <select className={inputClass} value={defaultBucketId}
-          onChange={(event) => onChange({ ...value, defaultBucketId: event.target.value })}>
-          <option value={LOCAL_STORAGE_ID}>本地存储</option>
-          {buckets.filter((bucket) => bucket.enabled).map((bucket) => (
-            <option key={bucket.id} value={bucket.id}>
-              {bucket.name || bucket.id}{bucket.bucketName ? ` · ${bucket.bucketName}` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
+        <CustomSelect
+          label="图片和视频保存位置"
+          className="mt-1.5 min-h-[42px] w-full min-w-0"
+          value={defaultBucketId}
+          disabled={disabled}
+          onValueChange={(id) => onChange({ ...value, defaultBucketId: id })}
+          options={[
+            { value: LOCAL_STORAGE_ID, label: '本地存储' },
+            ...buckets.filter((bucket) => bucket.enabled).map((bucket) => ({
+              value: bucket.id,
+              label: (bucket.name || bucket.id) + (bucket.bucketName ? ` · ${bucket.bucketName}` : ''),
+            })),
+          ]}
+        />
+      </div>
       <p className="text-xs leading-5 text-muted-foreground">
         {defaultBucketId === LOCAL_STORAGE_ID
           ? '新生成的文件只在本地保留原件，不再写入存储桶。已启用的存储桶仍可读取历史文件。'

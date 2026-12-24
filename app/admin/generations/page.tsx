@@ -100,17 +100,13 @@ export default function GenerationsPage() {
   const [selected, setSelected] = useState<GenerationRecord | null>(null);
 
   const latest = useListRequest();
-  const loadRecords = useCallback(async (nextPage = 1, reset = false) => {
+  const loadRecords = useCallback(async (nextPage = 1) => {
     latest.current?.abort();
     const controller = new AbortController();
     latest.current = controller;
     const { signal } = controller;
     try {
-      if (reset) {
-        setLoading(true);
-      } else {
-        setFetching(true);
-      }
+      setFetching(true);
 
       const params = new URLSearchParams();
       params.set('page', String(nextPage));
@@ -144,7 +140,7 @@ export default function GenerationsPage() {
 
   useEffect(() => {
     const handle = setTimeout(() => {
-      void loadRecords(1, true);
+      void loadRecords(1);
     }, 300);
     const current = latest;
     return () => { clearTimeout(handle); current.current?.abort(); };
@@ -164,7 +160,7 @@ export default function GenerationsPage() {
         toast({ title: '记录已删除' });
         if (selected?.id === pendingDeleteId) setSelected(null);
         const nextPage = records.length === 1 && page > 1 ? page - 1 : page;
-        void loadRecords(nextPage, false);
+        void loadRecords(nextPage);
       } else {
         const data = await res.json().catch(() => ({}));
         toast({ title: '删除失败', description: data.error || '无法删除记录', variant: 'destructive' });
@@ -198,16 +194,8 @@ export default function GenerationsPage() {
           placeholder="搜索用户或提示词"
           trailing={fetching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" /> : null}
         />
-        <AdminSelect value={typeFilter} onChange={setTypeFilter}>
-          {TYPE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </AdminSelect>
-        <AdminSelect value={statusFilter} onChange={setStatusFilter}>
-          {STATUS_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </AdminSelect>
+        <AdminSelect label="生成类型" value={typeFilter} options={TYPE_OPTIONS} onValueChange={setTypeFilter} />
+        <AdminSelect label="生成状态" value={statusFilter} options={STATUS_OPTIONS} onValueChange={setStatusFilter} />
       </AdminToolbar>
 
       <AdminPanel>
@@ -297,7 +285,7 @@ export default function GenerationsPage() {
           page={page}
           pageSize={GENERATIONS_PAGE_SIZE}
           total={total}
-          onPageChange={(nextPage) => void loadRecords(nextPage, false)}
+          onPageChange={(nextPage) => void loadRecords(nextPage)}
           loading={fetching}
         />
       )}

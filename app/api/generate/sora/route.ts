@@ -1,5 +1,5 @@
 import { readVideo, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
-import { editTier, referenceError, videoReferenceLimits } from '@/lib/video-references';
+import { editTier, formatUploadLimit, referenceError, videoReferenceLimits } from '@/lib/video-references';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
       sum + Buffer.byteLength(file.data.slice(file.data.indexOf(',') + 1), 'base64'), 0) +
       videos.reduce((sum, video) => sum + video.size, 0);
     if (bytes > limits.maxBytes) {
-      return NextResponse.json({ error: '本站素材合计上限为 ' + limits.maxBytes / 1024 / 1024 + ' MiB' }, { status: 400 });
+      return NextResponse.json({ error: '本站素材合计上限为 ' + formatUploadLimit(limits.maxBytes) }, { status: 400 });
     }
     let clips;
     try {

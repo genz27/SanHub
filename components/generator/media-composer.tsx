@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Film, ImageIcon, Loader2, Sparkles } from 'lucide-react';
 import { fetchGenerationSubmit } from '@/lib/generation-submit';
 import { buildReusableImageReferenceFromId } from '@/lib/generation-reference';
 import { resolveImageTarget, type ResolutionMap } from '@/lib/image-target';
@@ -12,7 +12,7 @@ import {
 } from '@/lib/image-capabilities';
 import { providers, type MediaKind } from '@/lib/media-providers';
 import {
-  editTier, MUSE_VIDEO_SIZES, referenceError, videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits,
+  editTier, formatUploadLimit, MUSE_VIDEO_SIZES, referenceError, videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits,
 } from '@/lib/video-references';
 import type { PendingGenerationTask } from '@/lib/generation-state';
 import type { VideoDuration } from '@/types';
@@ -41,13 +41,17 @@ function OutputChoice({ label, value, options, onChange }: {
   label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
 }) {
   if (options.length <= 4) return <OptionChipGroup {...{ label, value, options, onChange }} />;
-  return <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-    {label}
-    <select value={value} aria-label={label} onChange={event => onChange(event.target.value)}
-      className="h-7 max-w-32 rounded-md border border-border bg-card px-1.5 text-xs text-foreground">
-      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-  </label>;
+  return <div className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+    <span className="shrink-0">{label}</span>
+    <CustomSelect compact label={label} value={value} onValueChange={onChange} className="max-w-32"
+      options={options.map(option => {
+        if (!/^\d+:\d+$/.test(option.value)) return option;
+        const [w, h] = option.value.split(':').map(Number);
+        const scale = 16 / Math.max(w, h);
+        return { ...option, icon: <span className="rounded-[2px] border border-current"
+          style={{ width: w * scale, height: h * scale }} /> };
+      })} />
+  </div>;
 }
 
 function useUploads<T extends { file: File; preview: string }>() {
@@ -120,7 +124,9 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
     .filter(q => !selected?.qualityOptions?.length || selected.qualityOptions.includes(q))
     .map(value => ({ value, label: qualityNames[value] || value }));
   const options = useMemo(() => models.map(m => ({
-    value: modelKey(m), label: (m.kind === 'image' ? '图片' : '视频') + ' · ' + m.name, description: m.description || providers[m.provider]?.label, highlight: m.highlight,
+    value: modelKey(m), textValue: m.name,
+    icon: m.kind === 'image' ? <ImageIcon size={16} /> : <Film size={16} />,
+    label: (m.kind === 'image' ? '图片' : '视频') + ' · ' + m.name, description: m.description || providers[m.provider]?.label, highlight: m.highlight,
   })), [models]);
   const busy = submitting || reading;
 
@@ -160,7 +166,7 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
     } else if (files.some(f => !f.size || f.size > imageBytes || !['image/jpeg', 'image/png', 'image/webp'].includes(f.type))) {
       message = '请使用 ' + imageBytes / 1048576 + ' MiB 以内的 JPG、PNG 或 WebP 图片';
     } else if (bytes > total) {
-      message = '本站上传限制为合计 ' + total / 1048576 + ' MiB';
+      message = '本站上传限制为合计 ' + formatUploadLimit(total);
     } else if (settings && referenceError(settings, count, videos.map(c => c.seconds), bytes)) {
       message = settings.edit ? '编辑视频时不能同时使用图片' : '请检查当前时长支持的视频数量与总时长';
     } else if (settings?.edit && videos.length && !editTier(durations, videos[0].seconds)) {
@@ -204,6 +210,7 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
       const response = await fetchGenerationSubmit('/api/generate/' + (video ? 'sora' : 'image'), {
         method: 'POST', headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : undefined, body,
       });
+      if (response.status === 413) throw new Error('上传请求过大，请减小素材体积');
       const payload = await response.json();
       if (!response.ok || !payload.data?.id) throw new Error(payload.error || '提交失败');
       onSubmit({ id: payload.data.id, prompt, type: payload.data.type, model: selected.apiModel,
@@ -236,7 +243,7 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 sm:max-w-xs">
             <CustomSelect value={modelKey(selected)} options={options} disabled={busy} placeholder="选择模型"
-              className="py-1.5 text-xs" onValueChange={choose} />
+              label="选择模型" className="rounded-lg py-1.5 text-xs" onValueChange={choose} />
           </div>
           {limits && limits.videos > 0 && <details key={modelKey(selected)} className="max-lg:contents lg:relative text-[11px] text-muted-foreground">
             <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">素材要求</summary>
@@ -249,7 +256,7 @@ export function Composer({ selected, models, referenceId, onSubmit, onSelect, on
                 <p>用 @Image1、@Video1 按上传顺序引用素材，区分大小写。</p>
               </> : <p>{limits.edit ? '编辑视频不能同时使用图片，沿用原片时长和比例。' : video ? '每段最多 ' + limits.maxSeconds + ' 秒。' : '视频合计建议不超过 ' + limits.maxTotalSeconds / 60 + ' 分钟，受模型上下文限制。'}</p>}
               {provider === 'xai' && <p>单图作为首帧，多图可用 &lt;IMAGE_0&gt;、&lt;IMAGE_1&gt; 依次引用。</p>}
-              <p className="border-t pt-1.5">本站上传限制 · 合计 ≤ {limits.maxBytes / 1048576} MiB</p>
+              <p className="border-t pt-1.5">本站上传限制 · 合计 ≤ {formatUploadLimit(limits.maxBytes)}</p>
             </div>
           </details>}
         </div>

@@ -23,6 +23,12 @@ import {
 } from '@/lib/generation-state';
 import { useActiveMedia } from '@/components/generator/use-active-media';
 import { EmptyState } from '@/components/ui/empty-state';
+import { CustomSelect } from '@/components/ui/select-custom';
+
+const historySortOptions = [
+  { value: 'latest', label: '最新创建' },
+  { value: 'oldest', label: '最早创建' },
+];
 
 const ConfirmDialog = dynamic(
   () => import('@/components/ui/confirm-dialog').then((mod) => mod.ConfirmDialog),
@@ -582,7 +588,7 @@ export default function HistoryPage() {
 
         {/* Search & Sort Bar */}
         <div className="shrink-0 flex items-center gap-3 mb-4 w-full">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <span className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-foreground/35">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -599,21 +605,13 @@ export default function HistoryPage() {
             />
           </div>
           <div className="w-[120px] shrink-0 select-none">
-            <select
+            <CustomSelect
+              label="历史记录排序"
               value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value as 'latest' | 'oldest')}
-              className="app-field cursor-pointer appearance-none"
-              style={{
-                backgroundImage: `url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%23ffffff' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E")`,
-                backgroundPosition: 'right 0.5rem center',
-                backgroundSize: '1.25rem',
-                backgroundRepeat: 'no-repeat',
-                paddingRight: '1.75rem'
-              }}
-            >
-              <option value="latest" className="bg-card text-foreground">最新创建</option>
-              <option value="oldest" className="bg-card text-foreground">最早创建</option>
-            </select>
+              options={historySortOptions}
+              onValueChange={value => setSortOrder(value as typeof sortOrder)}
+              className="h-[46px] rounded-[13px] px-3"
+            />
           </div>
         </div>
 

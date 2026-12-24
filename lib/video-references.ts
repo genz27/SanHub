@@ -1,5 +1,9 @@
 // Limits for inline uploads. Provider file IDs are not interchangeable with local media.
-export const MAX_VIDEO_INPUT_BYTES = 32 * 1024 * 1024;
+export const MAX_VIDEO_INPUT_BYTES = 100_000_000;
+
+export function formatUploadLimit(bytes: number) {
+  return bytes % 1_000_000 === 0 ? (bytes / 1_000_000) + ' MB' : (bytes / 1048576) + ' MiB';
+}
 
 export const MUSE_VIDEO_SIZES: Record<string, string> = {
   '16:9': '1280x720', '9:16': '720x1280', '1:1': '720x720',
