@@ -47,6 +47,9 @@ function Credentials({ record, provider, override = false }: {
         defaultValue={record?.baseUrl || (override ? '' : providers[provider].baseUrl)}
         placeholder={override ? '留空使用渠道地址' : 'https://api.example.com'} />
     </label>
+    {provider === 'minimax' && !override && <p className="text-xs leading-5 text-muted-foreground">
+      使用 H3 V2 原生协议。可填写自定义服务地址，系统会自动补全 /v2。
+    </p>}
     {cloud && <p className="text-xs leading-5 text-muted-foreground">
       替换 PROJECT_ID。Nano Banana 3 使用 global，Veo 使用支持该模型的区域与对应域名。
     </p>}
@@ -185,6 +188,7 @@ function ModelPicker({ channel, kind, models, save, busy }: {
   const [fetching, setFetching] = useState(false);
   const [limit, setLimit] = useState(60);
   const path = '/api/admin/' + kind + '-channels/models';
+  const minimax = channel.type === 'minimax';
   const available = remote ?? providers[channel.type][kind] ?? [];
   const existing = useMemo(() => new Set(models.map(m => m.apiModel)), [models]);
   const filtered = available.filter(id => id.toLowerCase().includes(query.trim().toLowerCase()));
@@ -200,11 +204,12 @@ function ModelPicker({ channel, kind, models, save, busy }: {
         setFetching(true);
         request<string[]>(path + '?channelId=' + encodeURIComponent(channel.id))
           .then(toggleSource).catch(report).finally(() => setFetching(false));
-      }}><RefreshCw className="mr-2 inline h-4 w-4" />{fetching ? '正在拉取…' : '拉取完整模型列表'}</button>
+      }}><RefreshCw className="mr-2 inline h-4 w-4" />{fetching ? '正在核验…' : minimax ? '核验 V2 渠道' : '拉取完整模型列表'}</button>
       {remote && <button className={action} onClick={() => toggleSource()}>查看官方示例</button>}
     </div>
-    <p className="text-xs text-muted-foreground">{remote
-      ? 'API 实际返回 ' + remote.length + ' 项。请核对所选模型的生成能力。'
+    <p className="text-xs text-muted-foreground">{minimax
+      ? remote ? '任务查询鉴权通过，当前协议使用 MiniMax-H3。' : 'V2 仅提供 MiniMax-H3，通过只读任务查询核验密钥。'
+      : remote ? 'API 实际返回 ' + remote.length + ' 项。请核对所选模型的生成能力。'
       : '官方模型示例，实际权限以 API 返回为准。也可以手动添加模型 ID。'}</p>
     <input className={input} value={query} placeholder="搜索模型 ID" onChange={e => { setQuery(e.target.value); setLimit(60); }} />
     <div className="flex items-center justify-between text-xs text-muted-foreground">

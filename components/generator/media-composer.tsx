@@ -12,6 +12,9 @@ import {
 } from '@/lib/image-capabilities';
 import { providers, type MediaKind } from '@/lib/media-providers';
 import {
+  H3_MAX_ASSETS, H3_MAX_AUDIO_SECONDS, H3_MAX_BODY_BYTES, H3_MODEL, minimaxSize, type MinimaxFrameMode,
+} from '@/lib/minimax-limits';
+import {
   editTier, formatUploadLimit, MUSE_VIDEO_SIZES, referenceError, videoOutputOptions,
   videoPromptError, videoRatio, videoReferenceLimits, videoSizeError, type VideoLimits,
 } from '@/lib/video-references';
@@ -24,6 +27,7 @@ import { InlineToggle } from './inline-toggle';
 import { OptionChipGroup } from './option-chip-group';
 import { ReferenceImageInput, type ReferenceImageItem } from './reference-image-input';
 import { ReferenceVideoInput, type Clip, type ClipMetadata } from './reference-video-input';
+import { ReferenceAudioInput } from './reference-audio-input';
 
 export type Choice = {
   kind: MediaKind;
@@ -37,6 +41,23 @@ export type Choice = {
 const qualityNames: Record<string, string> = {
   auto: '自动', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高',
 };
+
+const frameModes: { value: MinimaxFrameMode; label: string }[] = [
+  { value: 'reference', label: '参考素材' },
+  { value: 'first_frame', label: '首帧' },
+  { value: 'last_frame', label: '尾帧' },
+  { value: 'first_last', label: '首尾帧' },
+];
+
+function frameInputError(mode: MinimaxFrameMode, imageCount: number, otherCount: number) {
+  if (mode === 'reference') return;
+  if (otherCount) return '首尾帧不能与参考视频或音频混用，请移除它们或切回参考素材';
+  if (mode === 'first_last') {
+    if (imageCount !== 2) return '请按首帧、尾帧顺序选择两张图片';
+  } else if (imageCount !== 1) {
+    return mode === 'first_frame' ? '请选择一张首帧图片' : '请选择一张尾帧图片';
+  }
+}
 
 function OutputChoice({ label, value, options, onChange }: {
   label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
@@ -89,6 +110,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const [pixels, setPixels] = useState(['1024', '1024']);
   const [size, setSize] = useState(selected?.defaultSize);
   const [quality, setQuality] = useState('');
+  const [frameMode, setFrameMode] = useState<MinimaxFrameMode>('reference');
+  const [generateAudio, setGenerateAudio] = useState(true);
   const [keep, setKeep] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'submitting' | 'checking'>('idle');
   const unconfirmed = useRef<SubmissionIntent>();
@@ -97,16 +120,25 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const { data: session } = useSession();
   const images = useUploads<ReferenceImageItem>();
   const clips = useUploads<Clip>();
+  const audios = useUploads<Clip>();
   const video = selected?.kind === 'video';
   const provider = selected?.provider || '';
   const model = selected?.apiModel || '';
+  const h3 = video && provider === 'minimax' && model === H3_MODEL;
+  const promptBytes = useMemo(() => h3 ? new TextEncoder().encode(prompt.trim()).byteLength : 0, [h3, prompt]);
+  const audioItems = h3 ? audios.items : [];
+  const audioCount = audioItems.length;
+  const frameOnly = h3 && frameMode !== 'reference';
+  const frameCount = frameMode === 'first_last' ? 2 : 1;
+  const frameLabel = (index: number) => index >= frameCount ? '多余图片' : frameMode === 'last_frame' || index === 1 ? '尾帧' : '首帧';
   const reference = referenceId
     ? buildReusableImageReferenceFromId(encodeURIComponent(referenceId)) : null;
   const imageCount = images.items.length + Number(!!reference);
   const clipCount = clips.items.length + Number(!!referenceVideoId);
   const canTag = provider === 'meta' && (model.startsWith('muse-video-2.') || model === 'muse-image-2.0');
-  const hasMedia = imageCount + clipCount > 0;
-  const output = video ? videoOutputOptions(provider, model, durationChoice, imageCount, clipCount) : undefined;
+  const hasMedia = imageCount + clipCount + audioCount > 0;
+  const frameError = h3 && frameInputError(frameMode, imageCount, clipCount + audioCount);
+  const output = video ? videoOutputOptions(provider, model, durationChoice, imageCount, clipCount, h3 ? frameMode : undefined) : undefined;
   const durations = (selected?.durations || []).filter(d => !output?.known || output.seconds.includes(parseInt(d.value, 10)));
   const duration = durations.find(d => d.value === durationChoice)?.value ??
     durations.find(d => d.value === output?.defaultDuration)?.value ?? durations[0]?.value;
@@ -122,8 +154,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
         : videoSizeError(limits, source.width, source.height)
   );
   const cost = tier?.cost ?? selected?.cost;
-  const maxImages = video && limits ? limits.images : imageReferenceLimit(provider, model, selected?.multiple);
-  const inheritRatio = output?.inheritRatio || (!video && provider === 'xai' && imageCount === 1);
+  const maxImages = frameOnly ? frameCount : video && limits ? limits.images : imageReferenceLimit(provider, model, selected?.multiple);
+  const inheritRatio = frameOnly || output?.inheritRatio || (!video && provider === 'xai' && imageCount === 1);
   const pixelLimits = !video && imagePixelLimits(provider, model);
   const custom = pixelLimits && ratio === 'custom';
   const auto = !video && ratio === 'auto' && (provider === 'meta' || provider === 'openai-compatible');
@@ -131,13 +163,18 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const validPixels = !custom || validImagePixels(provider, model, requestedPixels);
   const ratios = (selected?.ratios || []).filter(r => !output?.known || output.ratios.includes(videoRatio(r.value)));
   const ratioOptions = [...ratios];
+  if (h3 && !frameOnly && output?.ratios.includes('adaptive') && !ratios.some(r => r.value === 'adaptive')) {
+    ratioOptions.push({ value: 'adaptive', label: '自适应' });
+  }
   if (!video && validImagePixels(provider, model, 'auto') && !ratios.some(r => r.value === 'auto')) {
     ratioOptions.push({ value: 'auto', label: '自动' });
   }
   if (pixelLimits) ratioOptions.push({ value: 'custom', label: '自定义像素' });
-  const actualRatio = inheritRatio || custom || auto ? undefined : ratio;
+  const selectedRatio = h3 && !ratioOptions.some(item => item.value === ratio)
+    ? ratioOptions.find(item => item.value === selected?.defaultRatio)?.value ?? ratioOptions[0]?.value : ratio;
+  const actualRatio = frameOnly ? 'adaptive' : inheritRatio || custom || auto ? undefined : selectedRatio;
   const resolution = output?.resolutions.includes(resolutionChoice) ? resolutionChoice : output?.defaultResolution;
-  const dimensions = video
+  const dimensions = h3 && actualRatio && resolution ? minimaxSize(videoRatio(actualRatio), resolution) : video
     ? limits?.fps && actualRatio ? MUSE_VIDEO_SIZES[videoRatio(actualRatio)] : undefined
     : actualRatio && model !== 'muse-image-1.0' ? resolveImageTarget(model, selected?.resolutions, actualRatio, size).size : undefined;
   const qualityOptions = video ? [] : imageQualities(provider, model)
@@ -153,6 +190,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   function clearMedia() {
     images.replace([]);
     clips.replace([]);
+    if (h3) audios.replace([]);
     if (referenceId || referenceVideoId) onClearReference();
   }
 
@@ -163,6 +201,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       toast({ title: '目标模型不支持已选素材，请先移除不兼容的参考图或视频' });
       return;
     }
+    if (audioCount) toast({ title: '参考音频已保留，仅用于 MiniMax-H3' });
     onSelect(model);
   }
 
@@ -176,6 +215,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
     setDuration(selected?.defaultDuration);
     setQuality('');
     setResolution('');
+    setFrameMode('reference');
+    setGenerateAudio(true);
     setPixels(['1024', '1024']);
   }
 
@@ -192,21 +233,27 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
     });
   }
 
-  function checkMedia(files: File[], videos: Clip[], nextDuration = duration) {
+  function checkMedia(files: File[], videos: Clip[], nextDuration = duration, audio = audioItems) {
     if (!selected) return false;
     const count = files.length + Number(!!reference);
     const settings: VideoLimits | undefined = video ? videoReferenceLimits(provider, model, nextDuration) : limits;
-    const bytes = [...files, ...videos.map(clip => clip.file)].reduce((n, f) => n + f.size, 0);
+    const attachments = [...files, ...videos.map(clip => clip.file), ...audio.map(item => item.file)];
+    const bytes = attachments.reduce((n, f) => n + f.size, 0);
     const imageBytes = imageReferenceMaxBytes(provider, model);
     const total = settings?.maxBytes ?? imageInputMaxBytes(provider, model);
     const clipLimit = settings?.maxVideoBytes;
-    const supported = video && settings ? settings.images : maxImages;
+    const supported = video && settings && !frameOnly ? settings.images : maxImages;
     const seconds = videos.map(clip => clip.seconds);
     if (source) seconds.unshift(source.seconds);
     let message;
     if (incompatible) message = '该模型不支持已选素材，请切换模型或清除素材';
+    else if (frameOnly && (videos.length || referenceVideoId || audio.length)) message = '首尾帧不能与参考视频或音频混用';
     else if (count > supported) message = '当前设置最多支持 ' + supported + ' 张参考图';
-    else if (provider === 'vertex' && model.startsWith('veo-') && files.some(f => f.type === 'image/webp')) {
+    else if (h3 && count + videos.length + Number(!!referenceVideoId) + audio.length > H3_MAX_ASSETS) {
+      message = '参考图、视频和音频合计最多 12 个';
+    } else if (h3 && audio.reduce((sum, item) => sum + item.seconds, 0) > H3_MAX_AUDIO_SECONDS) {
+      message = '参考音频合计不能超过 15 秒';
+    } else if (provider === 'vertex' && model.startsWith('veo-') && files.some(f => f.type === 'image/webp')) {
       message = 'Veo 参考图请使用 JPEG 或 PNG';
     } else if (files.some(f => !f.size || f.size > imageBytes || !['image/jpeg', 'image/png', 'image/webp'].includes(f.type))) {
       message = '请使用 ' + imageBytes / 1048576 + ' MiB 以内的 JPG、PNG 或 WebP 图片';
@@ -214,8 +261,11 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       message = '本站上传限制为合计 ' + formatUploadLimit(total);
     } else if (clipLimit && videos.some(c => c.file.size > clipLimit)) {
       message = '每段参考视频不能超过 ' + formatUploadLimit(clipLimit);
+    } else if (h3 && attachments.reduce((sum, file) => sum + 4 * Math.ceil(file.size / 3), promptBytes) >= H3_MAX_BODY_BYTES) {
+      message = '素材转为 Base64 后请求超过 64 MiB，请压缩素材';
     } else if (settings && referenceError(settings, count, seconds, bytes)) {
-      message = settings.edit ? '编辑视频时不能同时使用图片' : '请检查当前时长支持的视频数量与总时长';
+      message = h3 ? '参考视频最多 3 段，每段 2–15 秒，合计不超过 15 秒'
+        : settings.edit ? '编辑视频时不能同时使用图片' : '请检查当前时长支持的视频数量与总时长';
     } else if (settings?.edit && seconds.length && !editTier(durations, seconds[0])) {
       message = '视频超出了已配置的时长档位';
     }
@@ -225,7 +275,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
 
   async function submit() {
     if (locked.current || busy || !selected) return;
-    if (!prompt.trim() && !selected.allowEmpty) return toast({ title: '请先输入提示词' });
+    if (!prompt.trim() && (h3 || !selected.allowEmpty)) return toast({ title: '请先输入提示词' });
+    if (frameError) return toast({ title: frameError });
     if (sourceError) return toast({ title: sourceError });
     if (selected.required && !hasMedia) return toast({ title: '请添加参考素材' });
     const promptError = video && videoPromptError(provider, model, prompt.trim(), imageCount, clipCount);
@@ -245,17 +296,19 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
         quality: quality || undefined, referenceImageUrl: reference?.sourceUrl,
         referenceVideoId: referenceVideoId || undefined,
         expectedImageCount: String(imageCount), expectedVideoCount: String(clipCount),
+        ...(h3 ? { frameMode, generateAudio, expectedAudioCount: String(audioCount) } : {}),
       };
       const userId = session?.user?.id;
       const intent = submissionIntent(unconfirmed.current, JSON.stringify([userId, selected.kind, options]),
-        [...uploads, ...clips.items.map(clip => clip.file)]);
+        [...uploads, ...clips.items.map(clip => clip.file), ...audioItems.map(item => item.file)]);
       const fields = { ...options, clientRequestId: intent.id };
       let body: string | FormData;
-      if (clips.items.length || uploads.length) {
+      if (clips.items.length || uploads.length || audioCount) {
         const form = new FormData();
-        for (const [key, value] of Object.entries(fields)) if (value != null) form.set(key, value);
+        for (const [key, value] of Object.entries(fields)) if (value != null) form.set(key, String(value));
         for (const file of uploads) form.append('files', file);
         for (const clip of clips.items) form.append('referenceVideos', clip.file);
+        for (const item of audioItems) form.append('referenceAudios', item.file);
         body = form;
       } else {
         body = JSON.stringify(fields);
@@ -276,7 +329,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
         clearMedia();
       }
       toast({ title: '已提交' + (video ? '视频' : '图片') + '生成任务',
-        description: hasMedia ? '参考图 ' + imageCount + ' 张 · 参考视频 ' + clipCount + ' 段' : undefined });
+        description: hasMedia ? '参考图 ' + imageCount + ' 张 · 参考视频 ' + clipCount + ' 段' +
+          (audioCount ? ' · 参考音频 ' + audioCount + ' 段' : '') : undefined });
     } catch (error) {
       toast({ title: error instanceof Error ? error.message : '提交失败', variant: 'destructive' });
     } finally {
@@ -305,41 +359,64 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
           {selected.videoReference && limits && limits.videos > 0 && <details key={modelKey(selected)} className="max-lg:contents lg:relative text-[11px] text-muted-foreground">
             <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">素材要求</summary>
             <div className="max-lg:basis-full space-y-1.5 rounded-xl border bg-card p-3 text-xs leading-5 lg:absolute lg:left-0 lg:bottom-full lg:z-30 lg:mb-2 lg:w-64 lg:max-h-[40dvh] lg:overflow-y-auto lg:shadow-xl">
-              <p className="text-foreground">最多 {maxImages} 张图、{limits.videos} 段视频</p>
-              {limits.fps ? <>
-                <p>MP4 / MOV，恒定 24 fps，每段至少 4 秒、最多 50 MiB，合计最多 30 秒。请移除旋转信息。</p>
-                <p>输出越长，可用的参考图数量可能越少。</p>
-                <p>支持 1280×720、720×1280、960×720、720×960、720×720、1680×720。</p>
-                <p>可用 @Image1、@Video1 指定素材，区分大小写。复用作品排在同类上传素材之前，未标注的素材也会发送。</p>
-              </> : <p>{limits.edit ? '编辑视频不能同时使用图片，沿用原片时长和比例。' : video ? '每段最多 ' + limits.maxSeconds + ' 秒。' : '视频合计建议不超过 ' + limits.maxTotalSeconds / 60 + ' 分钟，受模型上下文限制。'}</p>}
-              {provider === 'xai' && <p>单图作为首帧，多图可用 &lt;IMAGE_0&gt;、&lt;IMAGE_1&gt; 依次引用。</p>}
+              {h3 ? <>
+                <p className="text-foreground">参考图最多 9 张，视频和音频各最多 3 段，合计最多 12 个素材。</p>
+                <p>首帧、尾帧各 1 张，可单独使用，不能和参考素材混用。复用作品排在同类上传素材之前。</p>
+                <p>本站支持 JPG、PNG、WebP，单图 ≤ 10 MiB。图片和视频每边 256–5760 像素，宽高比 0.4–2.5。</p>
+                <p>MP4 / MOV，每段 ≤ 50 MiB。H.264 / H.265，23.976–60 fps，音轨为 AAC 或 MP3。</p>
+                <p>MP3 / WAV，每段 ≤ 15 MiB。视频和音频均为每段 2–15 秒，每类合计 ≤ 15 秒。</p>
+                <p>上游素材合计 ≤ 128 MiB。JSON 请求含 Base64 ≤ 64 MiB，实际可上传的原文件合计须小于 48 MiB。</p>
+              </> : <>
+                <p className="text-foreground">最多 {maxImages} 张图、{limits.videos} 段视频</p>
+                {limits.fps ? <>
+                  <p>MP4 / MOV，恒定 24 fps，每段至少 4 秒、最多 50 MiB，合计最多 30 秒。请移除旋转信息。</p>
+                  <p>输出越长，可用的参考图数量可能越少。</p>
+                  <p>支持 1280×720、720×1280、960×720、720×960、720×720、1680×720。</p>
+                  <p>可用 @Image1、@Video1 指定素材，区分大小写。复用作品排在同类上传素材之前，未标注的素材也会发送。</p>
+                </> : <p>{limits.edit ? '编辑视频不能同时使用图片，沿用原片时长和比例。' : video ? '每段最多 ' + limits.maxSeconds + ' 秒。' : '视频合计建议不超过 ' + limits.maxTotalSeconds / 60 + ' 分钟，受模型上下文限制。'}</p>}
+                {provider === 'xai' && <p>单图作为首帧，多图可用 &lt;IMAGE_0&gt;、&lt;IMAGE_1&gt; 依次引用。</p>}
+              </>}
               <p className="border-t pt-1.5">本站上传限制 · 合计 ≤ {formatUploadLimit(limits.maxBytes)}</p>
             </div>
           </details>}
         </div>
+        {h3 && <div className="flex flex-wrap items-center gap-2">
+          <OptionChipGroup label="模式" value={frameMode} options={frameModes}
+            onChange={value => {
+              if (value !== 'reference' && (clipCount || audioCount)) {
+                toast({ title: '请先移除参考视频和音频，再使用首尾帧' });
+                return;
+              }
+              setFrameMode(value);
+            }} />
+          <InlineToggle label="生成声音" checked={generateAudio} onCheckedChange={setGenerateAudio} />
+        </div>}
         {incompatible && <button type="button" className="text-xs text-amber-200" onClick={clearMedia}>
           当前模型不支持已选素材，点击清除素材
         </button>}
         {sourceError && <span role="status" className="block text-xs text-muted-foreground">{sourceError}</span>}
+        {frameError && <span role="status" className="block text-xs text-muted-foreground">{frameError}</span>}
         <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
-          {(selected.reference || selected.videoReference) && (
+          {(selected.reference || selected.videoReference || h3) && (
             <div className="flex flex-wrap items-start gap-3 sm:max-w-[45%]">
               {selected.reference && (!editing || imageCount > 0) && (
                 <ReferenceImageInput externalReference={reference}
-                  images={canTag ? images.items.map((item, i) => ({
-                    ...item, label: '@Image' + (i + 1 + Number(!!reference)),
+                  images={canTag || frameOnly ? images.items.map((item, i) => ({
+                    ...item, label: frameOnly ? frameLabel(i + Number(!!reference)) : '@Image' + (i + 1 + Number(!!reference)),
                   })) : images.items}
-                  emptyLabel="参考图" externalBadge={canTag ? '@Image1' : '生成结果'}
+                  emptyLabel={frameOnly ? (frameCount === 2 ? '首尾帧' : frameLabel(0)) : '参考图'}
+                  externalBadge={frameOnly ? frameLabel(0) : canTag ? '@Image1' : '生成结果'}
+                  maxImages={h3 ? maxImages : undefined}
                   onClearExternalReference={() => onClearReference('image')} onRemoveImage={images.remove}
                   listenForPaste={!busy} onAddFiles={files => {
                     if (busy || !checkMedia([...images.items.map(i => i.file), ...files], clips.items)) return false;
                     images.replace([...images.items, ...files.map(file => ({ file, preview: URL.createObjectURL(file) }))]);
                   }} />
               )}
-              {selected.videoReference && limits && (clipCount > 0 || !limits.edit || !imageCount) && (
+              {selected.videoReference && limits && (clipCount > 0 || (!frameOnly && (!limits.edit || !imageCount))) && (
                 <ReferenceVideoInput sourceId={referenceVideoId} onMetadata={setMetadata}
                   onClearSource={() => { setMetadata(undefined); onClearReference('video'); }}
-                  clips={clips.items} limits={limits} onRemove={clips.remove} onBusy={setReading}
+                  clips={clips.items} limits={frameOnly ? { ...limits, videos: 0 } : limits} onRemove={clips.remove} onBusy={setReading}
                   onAdd={items => {
                     const next = [...clips.items, ...items];
                     if (!checkMedia(images.items.map(i => i.file), next)) return false;
@@ -347,22 +424,30 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
                     return true;
                   }} />
               )}
+              {h3 && !frameOnly && <ReferenceAudioInput items={audioItems} onRemove={audios.remove} onBusy={setReading}
+                onAdd={next => {
+                  if (!checkMedia(images.items.map(i => i.file), clips.items, duration, next)) return false;
+                  audios.replace(next);
+                  return true;
+                }} />}
             </div>
           )}
           <div className="relative min-w-0 flex-1">
-            <textarea ref={textarea} value={prompt} aria-label="提示词" maxLength={video && !limits?.fps ? 20000 : undefined}
+            <textarea ref={textarea} value={prompt} aria-label="提示词" aria-invalid={promptBytes > 100000}
+              maxLength={video && !h3 && !limits?.fps ? 20000 : undefined}
               onChange={e => setPrompt(e.target.value)}
-              placeholder={video ? '描述视频动态，可点击素材编号插入提示词...' : '描述你想要生成的图像...'}
+              placeholder={h3 ? '描述画面、镜头变化和声音…' : video ? '描述视频动态，可点击素材编号插入提示词...' : '描述你想要生成的图像...'}
               className="block max-h-[200px] h-[68px] min-h-[64px] w-full resize-none overflow-y-auto rounded-lg border border-border/70 bg-input/70 px-3 py-2 pb-5 text-sm text-foreground focus:border-border focus:outline-none focus:ring-2 focus:ring-ring/30" />
             <div className="pointer-events-none absolute bottom-1.5 right-2 select-none text-xs text-foreground/40">
-              {limits?.fps ? Array.from(prompt).length : prompt.length}{video && (limits?.fps ? ' / 32000' : ' / 20000')}
+              {h3 ? <span className={promptBytes > 100000 ? 'text-red-400' : undefined}>{promptBytes} / 100000 字节（UTF-8）</span>
+                : <>{limits?.fps ? Array.from(prompt).length : prompt.length}{video && (limits?.fps ? ' / 32000' : ' / 20000')}</>}
             </div>
           </div>
         </div>
         {hasMedia && <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap text-[11px] text-muted-foreground">
-          <span role="status" aria-label={`参考图 ${imageCount} 张，参考视频 ${clipCount} 段`}>
-            <span className="sm:hidden">图 {imageCount} · 视频 {clipCount}</span>
-            <span className="hidden sm:inline">参考图 {imageCount} 张 · 参考视频 {clipCount} 段</span>
+          <span role="status" aria-label={`参考图 ${imageCount} 张，参考视频 ${clipCount} 段` + (h3 ? `，参考音频 ${audioCount} 段` : '')}>
+            <span className="sm:hidden">图 {imageCount} · 视频 {clipCount}{h3 && ' · 音频 ' + audioCount}</span>
+            <span className="hidden sm:inline">参考图 {imageCount} 张 · 参考视频 {clipCount} 段{h3 && ' · 参考音频 ' + audioCount + ' 段'}</span>
           </span>
           {canTag && Array.from({ length: imageCount + clipCount }, (_, i) => {
             const tag = i < imageCount ? '@Image' + (i + 1) : '@Video' + (i - imageCount + 1);
@@ -372,8 +457,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
         </div>}
         {editing && <p className="text-[11px] text-muted-foreground">沿用原片比例与时长，按覆盖原片时长的最小档位计费</p>}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 min-[361px]:gap-x-3">
-          {inheritRatio && !editing && <span className="text-xs text-muted-foreground">沿用参考图比例</span>}
-          {!inheritRatio && <OutputChoice label="比例" value={ratio || ''} onChange={setRatio} options={ratioOptions} />}
+          {inheritRatio && !editing && <span className="text-xs text-muted-foreground">{frameOnly ? '比例自适应 · 沿用' + frameLabel(0) : '沿用参考图比例'}</span>}
+          {!inheritRatio && <OutputChoice label="比例" value={selectedRatio || ''} onChange={setRatio} options={ratioOptions} />}
           {pixelLimits && custom && <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {pixels.map((value, i) => <label key={i} className="flex items-center gap-1 text-muted-foreground">
               {i ? '高' : '宽'}
@@ -394,11 +479,12 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
             onChange={value => {
               if (checkMedia(images.items.map(i => i.file), clips.items, value)) {
                 setDuration(value);
-                setResolution('');
+                if (!h3) setResolution('');
               }
             }} />}
           {output && output.resolutions.length > 1 && <OutputChoice label="分辨率" value={resolution || ''}
             onChange={setResolution} options={output.resolutions.map(value => ({ value, label: value === '4k' ? '4K' : value }))} />}
+          {h3 && actualRatio === 'adaptive' && <span className="text-xs text-muted-foreground">短边 {resolution === '2K' ? 1440 : 768}px</span>}
           {(dimensions || output?.resolutions.length === 1) && <span className="rounded-md border px-2 py-1 font-mono text-[11px] text-muted-foreground">
             {dimensions?.replace('x', '×') || resolution}
           </span>}
@@ -407,7 +493,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
             {!!qualityOptions.length && <OutputChoice label="质量" value={quality || 'auto'} onChange={setQuality} options={qualityOptions} />}
             <InlineToggle checked={keep} onCheckedChange={setKeep} label="保留输入" />
           </GenerationAdvancedPanel>
-          <button type="button" onClick={() => void submit()} disabled={!selected || busy || incompatible || !!sourceError || !validPixels || (video && !tier)}
+          <button type="button" onClick={() => void submit()} disabled={!selected || busy || incompatible || !!sourceError || !!frameError || promptBytes > 100000 || !validPixels || (video && !tier)}
             className="ml-auto inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-foreground px-5 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {phase === 'checking' ? '正在核对…' : phase === 'submitting' ? '提交中...' : reading ? '读取中...' : '立即生成'}

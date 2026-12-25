@@ -1,3 +1,4 @@
+import { H3_MODEL } from './minimax-limits';
 import { apiBase, supportsProvider, type MediaKind } from './media-providers';
 import { fetchWithRetry } from './http-retry';
 import { httpFailure, ProviderError, providerException, type ProviderStage } from './provider-error';
@@ -52,12 +53,13 @@ export function nativeApi(channel: Connection, kind: MediaKind, prompt?: string)
     return response;
   }
 
-  async function json(url: string, body?: object, readOnly = false) {
+  async function json(url: string, body?: object, readOnly = false, unwrapTask = false) {
     const response = await send(url, body, readOnly);
     const info = context(url, body, readOnly);
-    const data = await response.json().catch(() => {
+    const envelope = await response.json().catch(() => {
       throw new ProviderError(info, '上游返回了无法解析的 JSON', response);
     });
+    const data = unwrapTask && !envelope?.error && envelope?.success !== false ? envelope?.task ?? envelope : envelope;
     if (!data || typeof data !== 'object') throw new ProviderError(info, '上游返回了无效的数据结构', response);
     const status = String(data.status ?? data.task_status).toLowerCase();
     if (data.error || data.success === false || ['failed', 'cancelled', 'canceled', 'expired', 'error'].includes(status)) {
@@ -82,6 +84,15 @@ export async function listProviderModels(channel: Connection, kind: MediaKind): 
 }
 
 async function listAccountModels(api: NativeApi) {
+  if (api.type === 'minimax') {
+    // V2 has a fixed model and no /models endpoint. Validate each key with a read-only request.
+    const url = api.base + '/query/video_generation?page_num=1&page_size=1&filter.model=' + H3_MODEL;
+    const data = await api.json(url);
+    if (!Array.isArray(data.items) || !Number.isSafeInteger(data.total) || data.total < 0) {
+      throw new Error('Invalid H3 V2 task list response');
+    }
+    return [H3_MODEL];
+  }
   const cloud = api.type === 'vertex';
   const google = api.type === 'gemini' || cloud;
   const root = cloud
@@ -125,8 +136,10 @@ export function appendImage(form: FormData, field: string, image: Image) {
   form.append(field, new Blob([bytes], { type: image.mimeType }), 'reference.' + image.mimeType.split('/')[1]);
 }
 
-export async function waitForMedia(read: () => Promise<string | undefined>, intervalMs?: number) {
-  const deadline = Date.now() + 15 * 60 * 1000;
+export async function waitForMedia(
+  read: () => Promise<string | undefined>, intervalMs?: number, timeoutMs = 15 * 60 * 1000
+) {
+  const deadline = Date.now() + timeoutMs;
   let delay = 1500;
   while (Date.now() < deadline) {
     const url = await read();

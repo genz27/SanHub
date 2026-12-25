@@ -28,10 +28,10 @@ function checkCount(expected: unknown, actual: number, label: string) {
 
 export function referenceSources(body: {
   referenceImageUrl?: unknown; referenceVideoId?: unknown; expectedImageCount?: unknown; expectedVideoCount?: unknown;
-  referenceVideoUrl?: unknown;
-}, images: number, videos: number) {
+  referenceVideoUrl?: unknown; expectedAudioCount?: unknown;
+}, images: number, videos: number, audios = 0) {
   if (body.referenceVideoUrl !== undefined) throw new VideoInputError('参考视频必须来自本站作品');
-  if (['reference_images', 'reference_videos', 'input_reference', 'referenceId', 'previous_video'].some(key => key in body)) {
+  if (['reference_images', 'reference_videos', 'reference_audios', 'referenceAudioUrl', 'audio_url', 'input_reference', 'referenceId', 'previous_video'].some(key => key in body)) {
     throw new VideoInputError('无法识别参考素材字段，请使用创作页上传或选择本站作品');
   }
   const inlineImage = typeof body.referenceImageUrl === 'string' && body.referenceImageUrl.startsWith('data:')
@@ -42,6 +42,7 @@ export function referenceSources(body: {
   const videoCount = videos + Number(!!sourceVideoGenerationId);
   checkCount(body.expectedImageCount, imageCount, '参考图');
   checkCount(body.expectedVideoCount, videoCount, '参考视频');
+  checkCount(body.expectedAudioCount, audios, '参考音频');
   return { sourceGenerationId, sourceVideoGenerationId, imageCount, videoCount, inlineImage };
 }
 

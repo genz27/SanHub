@@ -1,3 +1,5 @@
+import { H3_MODEL, h3Ratios, h3Resolutions, type MinimaxFrameMode } from './minimax-limits';
+
 // Limits for inline uploads. Provider file IDs are not interchangeable with local media.
 export const MAX_VIDEO_INPUT_BYTES = 100_000_000;
 
@@ -25,11 +27,16 @@ export function videoRatio(value: string) {
 }
 
 // The model catalog and generation endpoints must agree about each combination.
-export function videoOutputOptions(provider: string, model = '', duration = '8s', imageCount = 0, videoCount = 0) {
+export function videoOutputOptions(provider: string, model = '', duration = '8s', imageCount = 0, videoCount = 0, frameMode: MinimaxFrameMode = 'reference') {
   const base = {
     ratios: ['16:9', '9:16'], seconds: [4, 6, 8], defaultDuration: '8s', inheritRatio: false,
     resolutions: ['720p'], defaultResolution: '720p', known: true,
   };
+  if (provider === 'minimax' && model === H3_MODEL) {
+    const ratios = frameMode !== 'reference' ? ['adaptive']
+      : imageCount || videoCount ? [...h3Ratios, 'adaptive'] : h3Ratios;
+    return { ...base, ratios, seconds: range(4, 15), resolutions: h3Resolutions, defaultResolution: '768P' };
+  }
   if (muse(provider, model)) {
     return { ...base, ratios: Object.keys(MUSE_VIDEO_SIZES), seconds: range(4, 30), defaultDuration: '10s' };
   }
@@ -64,6 +71,10 @@ export function videoReferenceLimits(provider: string, model = '', duration = '8
     images: 1, videos: 0, minSeconds: 0, maxSeconds: 0, maxTotalSeconds: 0,
     maxBytes: MAX_VIDEO_INPUT_BYTES, mov: false, edit: false, fps: 0, sizes: [] as string[],
   };
+  if (provider === 'minimax' && model === H3_MODEL) {
+    return { ...limit, minimax: true, images: 9, videos: 3, minSeconds: 2, maxSeconds: 15,
+      maxTotalSeconds: 15, maxVideoBytes: 50 * 1024 * 1024, mov: true };
+  }
   if (muse(provider, model)) {
     return { ...limit, images: 20, videos: 5, maxVideoBytes: 50 * 1024 * 1024, minSeconds: 4, maxSeconds: 30, maxTotalSeconds: 30,
       mov: true, fps: 24, sizes: Object.values(MUSE_VIDEO_SIZES) };
@@ -81,15 +92,24 @@ export function videoReferenceLimits(provider: string, model = '', duration = '8
   return limit;
 }
 
-export type VideoLimits = Omit<ReturnType<typeof videoReferenceLimits>, 'sizes'> & { sizes?: string[]; maxVideoBytes?: number };
+export type VideoLimits = Omit<ReturnType<typeof videoReferenceLimits>, 'sizes'> & { sizes?: string[]; maxVideoBytes?: number; minimax?: boolean };
 
 export function videoSizeError(limits: VideoLimits, width: number, height: number) {
+  if (limits.minimax && (Math.min(width, height) < 256 || Math.max(width, height) > 5760 ||
+      width / height < 0.4 || width / height > 2.5)) {
+    return 'H3 参考视频宽高须为 256–5760 像素，宽高比须为 0.4–2.5';
+  }
   if (limits.sizes?.length && !limits.sizes.includes(width + 'x' + height)) {
     return '参考视频尺寸须为 ' + limits.sizes.join('、');
   }
 }
 
 export function videoPromptError(provider: string, model: string, prompt: string, images: number, videos: number) {
+  if (provider === 'minimax' && model === H3_MODEL) {
+    if (!prompt.trim()) return '请填写 H3 视频提示词';
+    if (new TextEncoder().encode(prompt).length > 100_000) return 'H3 提示词不能超过 100,000 个 UTF-8 字节';
+    return;
+  }
   if (!muse(provider, model)) return;
   if (prompt.length > 64_000 || (prompt.length > 32_000 && Array.from(prompt).length > 32_000)) {
     return 'Meta 提示词最多 32,000 个字符';

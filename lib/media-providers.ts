@@ -1,3 +1,4 @@
+import { H3_MODEL } from './minimax-limits';
 import { videoOutputOptions, videoReferenceLimits } from './video-references';
 import { checkImageProvider, withImageCapabilities } from './image-capabilities';
 import type { ChannelType, VideoChannelType } from '@/types';
@@ -45,6 +46,7 @@ export const providers: Record<string, Provider> = {
   },
   modelscope: { label: 'ModelScope', baseUrl: 'https://api-inference.modelscope.cn/v1', image: [] },
   gitee: { label: 'Moark (Gitee AI)', baseUrl: 'https://api.moark.com/v1', image: ['Kolors'] },
+  minimax: { label: 'MiniMax H3 V2', baseUrl: 'https://h3.aigpu.cn/v2', video: [H3_MODEL] },
   'openai-video': { label: 'OpenAI Videos (custom API)', baseUrl: '', video: [] },
 };
 
@@ -61,6 +63,7 @@ export function apiBase(type: string, value: string): string {
     throw new Error('Invalid API Base URL');
   }
   const base = url.href.replace(/\/+$/, '');
+  if (type === 'minimax') return base.replace(/\/v[12]$/, '') + '/v2';
   if (type === 'vertex') {
     if (!/\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+$/.test(base)) {
       throw new Error('Google Cloud Base URL must end in /v1/projects/PROJECT/locations/LOCATION');
@@ -75,6 +78,7 @@ export function apiBase(type: string, value: string): string {
 }
 
 export function modelKind(id: string): MediaKind | 'other' | undefined {
+  if (id.toLowerCase() === H3_MODEL.toLowerCase()) return 'video';
   if (/^(?:muse-video|grok-imagine-video|gemini-omni|veo-|sora-)|-video(?:-|$)/i.test(id)) return 'video';
   if (/image|nano-banana|^dall-e|(?:^|\/)flux|kolors|stable-diffusion/i.test(id)) return 'image';
   if (/^(?:muse-spark|muse-lm|gpt-|o[134](?:-|$)|chatgpt|text-|whisper|tts-|omni-moderation|gemini-|grok-|claude-)|embedding|transcrib|realtime|audio/i.test(id)) return 'other';
@@ -96,7 +100,9 @@ export function modelBase(type: string, kind: MediaKind, baseUrl: string, model:
     throw new Error('Configure a Google Cloud Veo channel');
   }
   if (kind === 'video') {
-    if ((model.startsWith('muse-video-') && type !== 'meta') ||
+    if ((type === 'minimax' && model !== H3_MODEL) ||
+        (model.toLowerCase() === H3_MODEL.toLowerCase() && type !== 'minimax' && type !== 'openai-video') ||
+        (model.startsWith('muse-video-') && type !== 'meta') ||
         (model.startsWith('grok-imagine-video') && type !== 'xai') ||
         (model.startsWith('gemini-omni-') && type !== 'gemini' && type !== 'vertex') ||
         (model.startsWith('veo-') && type !== 'vertex') ||

@@ -107,6 +107,9 @@ export interface GenerationParams {
   loras?: string | Record<string, number>; // Z-Image LoRA 配置
   channel?: 'modelscope' | 'gitee'; // Z-Image 渠道
   videoCount?: number;
+  audioCount?: number;
+  frameMode?: import('@/lib/minimax-limits').MinimaxFrameMode;
+  generateAudio?: boolean;
   referenceDigest?: string;
   imageCount?: number; // 参考图数量
   videoId?: string;
@@ -191,6 +194,7 @@ export type ChannelType =
 
 // Video channel types (for /admin/video-channels)
 export type VideoChannelType =
+  | 'minimax'
   | 'meta'
   | 'gemini'
   | 'vertex'
@@ -509,6 +513,9 @@ export interface SoraGenerateRequest {
   video_config?: VideoConfigObject;
   files?: { mimeType: string; data: string }[];
   referenceVideos?: { mimeType: string; data: string }[];
+  referenceAudios?: { mimeType: string; data: string }[];
+  frameMode?: import('@/lib/minimax-limits').MinimaxFrameMode;
+  generateAudio?: boolean;
   referenceImageUrl?: string;
   style_id?: string; // 风格: festive, retro, news, selfie, handheld, anime, comic, golden, vintage
   remix_target_id?: string; // Remix 视频 ID
