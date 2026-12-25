@@ -57,7 +57,7 @@ export class ProviderError extends Error {
       .map(value => identifier(value, secrets)).find(Boolean);
     const status = response ? 'HTTP ' + response.status : '';
     const action = stage === 'models' ? stages.models : (kind === 'image' ? '图片' : '视频') + ' · ' + stages[stage];
-    const title = [provider === 'meta' ? 'Meta' : provider, action, status].filter(Boolean).join(' · ');
+    const title = [provider === 'meta' ? 'Meta' : provider === 'minimax' ? 'MiniMax H3' : provider, action, status].filter(Boolean).join(' · ');
     super([title, reason || fallback, code && '错误码 ' + code, trace && '请求编号 ' + trace].filter(Boolean).join('\n'));
     this.name = 'ProviderError';
   }

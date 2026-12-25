@@ -33,7 +33,7 @@ export async function admitGeneration(input: NewGeneration, charge = true): Prom
     if (!record) throw error;
     const params = JSON.parse(record.params) as Generation['params'];
     const fields = ['modelId', 'imageSize', 'size', 'quality', 'duration', 'resolution', 'aspectRatio', 'imageCount', 'videoCount',
-      'sourceGenerationId', 'sourceVideoGenerationId', 'referenceDigest'] as const;
+      'audioCount', 'frameMode', 'generateAudio', 'sourceGenerationId', 'sourceVideoGenerationId', 'referenceDigest'] as const;
     if (record.prompt !== input.prompt || fields.some(key => params[key] !== input.params[key])) {
       throw new Error('Request ID already used with different parameters');
     }

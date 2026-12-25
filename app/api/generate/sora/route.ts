@@ -1,3 +1,5 @@
+import { readMinimaxAudios } from '@/lib/minimax-input';
+import { H3_MAX_BODY_BYTES } from '@/lib/minimax-limits';
 import { readVideo, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
 import { editTier, formatUploadLimit, referenceError, videoReferenceLimits, type VideoLimits } from '@/lib/video-references';
 import { NextRequest, NextResponse } from 'next/server';
@@ -13,7 +15,7 @@ import { assertPromptsAllowed, isPromptBlockedError } from '@/lib/prompt-blockli
 import { resolveVideoOptions } from '@/lib/sora';
 import { addStoredReferences, referenceSources } from '@/lib/reference-video';
 
-export const maxDuration = 900;
+export const maxDuration = 4200;
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
@@ -32,7 +34,7 @@ export async function POST(request: NextRequest) {
       return null;
     });
     if (!upload) return NextResponse.json({ error: 'Invalid video upload or request body' }, { status: 400 });
-    const { data: body, videos } = upload;
+    const { data: body, videos, audios } = upload;
     if (!body || typeof body.modelId !== 'string' || typeof body.prompt !== 'string' || !body.prompt.trim()) {
       return NextResponse.json({ error: 'Model and prompt are required' }, { status: 400 });
     }
@@ -47,8 +49,13 @@ export async function POST(request: NextRequest) {
     if (body.images !== undefined || body.referenceImages !== undefined) {
       return NextResponse.json({ error: '请使用 files 或 referenceImageUrl 提交参考图' }, { status: 400 });
     }
+    if ((!limits.minimax && (audios.length || body.expectedAudioCount !== undefined)) ||
+        'frame_mode' in body || 'generate_audio' in body || 'content' in body) {
+      return NextResponse.json({ error: 'Unsupported video parameter' }, { status: 400 });
+    }
+    const generateAudio = body.generateAudio === 'false' ? false : body.generateAudio === 'true' ? true : body.generateAudio;
     const files = body.files ?? [];
-    const sources = referenceSources(body, Array.isArray(files) ? files.length : 0, videos.length);
+    const sources = referenceSources(body, Array.isArray(files) ? files.length : 0, videos.length, audios.length);
     const { imageCount, videoCount, sourceGenerationId, sourceVideoGenerationId } = sources;
     if (!Array.isArray(files) || imageCount > limits.images || !files.every(validReference) || !validRequestId(body.clientRequestId)) {
       return NextResponse.json({ error: 'Invalid reference image' }, { status: 400 });
@@ -61,7 +68,7 @@ export async function POST(request: NextRequest) {
     const origin = request.nextUrl.origin;
     let bytes = files.reduce((sum: number, file: { data: string }) =>
       sum + Buffer.byteLength(file.data.slice(file.data.indexOf(',') + 1), 'base64'), 0) +
-      videos.reduce((sum, video) => sum + video.size, 0);
+      [...videos, ...audios].reduce((sum, file) => sum + file.size, 0);
     if (bytes > limits.maxBytes) {
       return NextResponse.json({ error: '本站素材合计上限为 ' + formatUploadLimit(limits.maxBytes) }, { status: 400 });
     }
@@ -69,8 +76,13 @@ export async function POST(request: NextRequest) {
       userId: session.user.id, signal: request.signal, maxBytes: limits.maxBytes,
       maxImageBytes: MAX_REFERENCE_BYTES, maxVideoBytes: limits.maxVideoBytes, bytes,
     });
+    if (limits.minimax && bytes * 4 / 3 >= H3_MAX_BODY_BYTES) {
+      return NextResponse.json({ error: 'H3 编码后请求体不能超过 64 MiB，请压缩素材' }, { status: 400 });
+    }
     let clips;
+    let referenceAudios;
     try {
+      referenceAudios = await readMinimaxAudios(audios);
       validateVideoImages(config.channel.type, files);
       clips = await Promise.all(videos.map(video => readVideo(video, limits)));
     } catch (error) {
@@ -86,7 +98,8 @@ export async function POST(request: NextRequest) {
       const tier = editing ? editTier(model.durations, clips[0].seconds) : undefined;
       if (editing && !tier) throw new Error('No configured duration covers this video');
       options = resolveVideoOptions(config, {
-        prompt, files, referenceVideos, resolution: body.resolution,
+        prompt, files, referenceVideos, referenceAudios, resolution: body.resolution,
+        frameMode: body.frameMode, generateAudio,
         duration: tier?.value ?? body.duration, aspectRatio: editing ? undefined : body.aspectRatio,
       });
     } catch (error) {
@@ -94,7 +107,8 @@ export async function POST(request: NextRequest) {
     }
     const params = {
       videoCount: clips.length || undefined, sourceGenerationId, sourceVideoGenerationId,
-      referenceDigest: videoReferenceDigest([...files, ...referenceVideos]),
+      audioCount: referenceAudios.length || undefined, frameMode: options.frameMode, generateAudio: options.generateAudio,
+      referenceDigest: videoReferenceDigest([...files, ...referenceVideos, ...referenceAudios]),
       modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length, clientRequestId: body.clientRequestId,
       aspectRatio: options.inheritRatio ? undefined : options.ratio,
       resolution: options.resolution, duration: options.duration.value, progress: 0,
@@ -103,7 +117,7 @@ export async function POST(request: NextRequest) {
       userId: session.user.id, type: 'sora-video', prompt, params,
       resultUrl: '', cost: options.duration.cost, status: 'pending', balancePrecharged: true,
     });
-    if (created) void runVideo(generation, { ...params, prompt, files, referenceVideos }, config, origin)
+    if (created) void runVideo(generation, { ...params, prompt, files, referenceVideos, referenceAudios }, config, origin)
       .catch(error => console.error('Video settlement failed', generation.id, error));
     return NextResponse.json({ success: true, data: { id: generation.id, status: generation.status, type: generation.type } });
   } catch (error) {

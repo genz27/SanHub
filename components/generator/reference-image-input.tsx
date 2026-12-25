@@ -26,6 +26,7 @@ type ReferenceImageInputProps = {
   externalReference?: ReusableImageReference | null;
   emptyLabel?: string;
   externalBadge?: string;
+  maxImages?: number;
   listenForPaste?: boolean;
   onAddFiles: (files: File[]) => boolean | number | void;
   onRemoveImage: (index: number) => void;
@@ -91,6 +92,7 @@ export function ReferenceImageInput({
   externalReference = null,
   emptyLabel = '参考图',
   externalBadge = '已生成',
+  maxImages,
   listenForPaste = true,
   onAddFiles,
   onRemoveImage,
@@ -100,11 +102,13 @@ export function ReferenceImageInput({
   hasSketchDraft = false,
 }: ReferenceImageInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
   const previewUrl = externalReference?.previewUrl || images[0]?.preview || '';
   const totalCount = images.length + (externalReference ? 1 : 0);
+  const canAdd = maxImages === undefined || totalCount < maxImages;
   const hiddenCount = Math.max(0, totalCount - 1);
 
   const addFiles = useCallback(
@@ -122,7 +126,7 @@ export function ReferenceImageInput({
       }
 
       if (onAddFiles(imageFiles) === false) return;
-      setIsExpanded(true);
+      setIsExpanded(maxImages === undefined);
 
       if (source === 'paste') {
         toast({
@@ -131,7 +135,7 @@ export function ReferenceImageInput({
         });
       }
     },
-    [onAddFiles]
+    [onAddFiles, maxImages]
   );
 
   const handleReadClipboard = useCallback(
@@ -150,7 +154,7 @@ export function ReferenceImageInput({
         }
 
         if (onAddFiles(files) === false) return;
-        setIsExpanded(true);
+        setIsExpanded(maxImages === undefined);
         toast({
           title: '已读取剪切板图片',
           description: `添加 ${files.length} 张参考图`,
@@ -163,7 +167,7 @@ export function ReferenceImageInput({
         });
       }
     },
-    [onAddFiles]
+    [onAddFiles, maxImages]
   );
 
   useEffect(() => {
@@ -187,6 +191,24 @@ export function ReferenceImageInput({
     }
   }, [totalCount]);
 
+  useEffect(() => {
+    if (!isExpanded) return;
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setIsExpanded(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsExpanded(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isExpanded]);
+
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     addFiles(Array.from(event.target.files || []), 'picker');
     event.target.value = '';
@@ -208,8 +230,8 @@ export function ReferenceImageInput({
     event.preventDefault();
     event.stopPropagation();
     setIsDragging(false);
-    if (Array.from(event.dataTransfer.files).some(file => file.type.startsWith('video/'))) {
-      toast({ title: '请将图片和视频分别拖到对应的素材框', variant: 'destructive' });
+    if (Array.from(event.dataTransfer.files).some(file => /^(video|audio)\//.test(file.type))) {
+      toast({ title: '请将不同类型的素材分别拖到对应的素材框', variant: 'destructive' });
       return;
     }
     addFiles(getImageFilesFromTransfer(event.dataTransfer), 'drop');
@@ -224,7 +246,7 @@ export function ReferenceImageInput({
   };
 
   return (
-    <div className="flex shrink-0 items-start gap-2">
+    <div ref={rootRef} className="flex shrink-0 items-start gap-2">
     <div
       className="relative w-[84px]"
       onDragOver={handleDragOver}
@@ -235,8 +257,8 @@ export function ReferenceImageInput({
         type="file"
         ref={fileInputRef}
         className="hidden"
-        multiple
-        accept="image/*"
+        multiple={maxImages === undefined || maxImages - totalCount > 1}
+        accept={maxImages === undefined ? 'image/*' : 'image/jpeg,image/png,image/webp'}
         onChange={handleFileChange}
       />
 
@@ -296,7 +318,7 @@ export function ReferenceImageInput({
         )}
       </button>
 
-      {previewUrl && (
+      {previewUrl && canAdd && (
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
@@ -308,7 +330,7 @@ export function ReferenceImageInput({
         </button>
       )}
 
-      <button
+      {canAdd && <button
         type="button"
         onClick={handleReadClipboard}
         className="absolute -bottom-2 -left-2 flex h-5 w-5 items-center justify-center rounded-full border border-border/70 bg-card text-foreground/70 shadow-lg transition-colors hover:bg-background hover:text-foreground"
@@ -316,7 +338,7 @@ export function ReferenceImageInput({
         title="读取剪切板图片"
       >
         <Clipboard className="h-3 w-3" />
-      </button>
+      </button>}
 
       {previewUrl && (
         <>
@@ -337,6 +359,7 @@ export function ReferenceImageInput({
               setIsExpanded((current) => !current);
             }}
             className="absolute -bottom-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full border border-border/70 bg-card text-foreground/70 shadow-lg transition-colors hover:bg-background hover:text-foreground"
+            aria-expanded={isExpanded}
             aria-label="Toggle reference image list"
             title={isExpanded ? '收起参考图' : '展开参考图'}
           >
@@ -349,26 +372,28 @@ export function ReferenceImageInput({
         <div className="absolute bottom-full left-0 z-[80] mb-3 w-[min(22rem,calc(100vw-4rem))] rounded-xl border border-border/70 bg-card/95 p-3 shadow-2xl backdrop-blur">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-medium text-foreground">参考图</p>
+              <p className="text-xs font-medium text-foreground">{emptyLabel}</p>
               <p className="text-[10px] text-foreground/45">
                 已添加 {totalCount} 张，可单独删除
               </p>
             </div>
             <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="rounded-md border border-border/70 px-2 py-1 text-[10px] text-foreground/70 transition-colors hover:bg-background hover:text-foreground"
-              >
-                新增
-              </button>
-              <button
-                type="button"
-                onClick={handleReadClipboard}
-                className="rounded-md border border-border/70 px-2 py-1 text-[10px] text-foreground/70 transition-colors hover:bg-background hover:text-foreground"
-              >
-                读剪切板
-              </button>
+              {canAdd && <>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="rounded-md border border-border/70 px-2 py-1 text-[10px] text-foreground/70 transition-colors hover:bg-background hover:text-foreground"
+                >
+                  新增
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReadClipboard}
+                  className="rounded-md border border-border/70 px-2 py-1 text-[10px] text-foreground/70 transition-colors hover:bg-background hover:text-foreground"
+                >
+                  读剪切板
+                </button>
+              </>}
               {onOpenSketch && (
                 <button
                   type="button"
@@ -444,14 +469,14 @@ export function ReferenceImageInput({
               </div>
             ))}
 
-            <button
+            {canAdd && <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex aspect-square flex-col items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/40 text-[10px] text-foreground/50 transition-colors hover:border-border hover:bg-background/70 hover:text-foreground"
             >
               <Plus className="mb-1 h-4 w-4" />
               新增
-            </button>
+            </button>}
           </div>
         </div>
       )}
