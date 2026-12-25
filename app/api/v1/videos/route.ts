@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
   let options;
   try {
     await assertPromptsAllowed([prompt]);
-    references = await serviceVideoReferences(body, config.channel.type, model.apiModel, duration);
+    references = await serviceVideoReferences(body, config.channel.type, model.apiModel, duration, request.signal);
     const { files, referenceVideos, referenceAudios } = references;
     if ((files.length && !model.features.imageToVideo) || (referenceVideos.length && !model.features.videoToVideo) ||
         (!files.length && !referenceVideos.length && !model.features.textToVideo)) {
@@ -102,6 +102,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return buildErrorResponse((error as Error).message, 400);
   }
+  if (request.signal.aborted) return buildErrorResponse('Submission cancelled', 408);
   const { files, referenceVideos, referenceAudios } = references;
   const params = {
     modelId: model.id, model: model.apiModel, modelName: model.name, imageCount: files.length,

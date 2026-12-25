@@ -3,7 +3,9 @@ import { readMinimaxAudios } from './minimax-input';
 import { MAX_REFERENCE_BYTES, validReference, type ReferenceImage } from './media-input';
 import { parseDataUrl } from './v1-data-url';
 import { referenceError, videoReferenceLimits, type VideoLimits } from './video-references';
-import { readVideo, validateVideoImages, VideoInputError } from './video-upload';
+import { validateVideoImages, VideoInputError } from './video-upload';
+import { prepareVideoReferences } from './video-prepare';
+import { canTrimVideo } from './video-trim';
 
 function entries(value: unknown, field: string, max: number): string[] {
   if (value === undefined) return [];
@@ -17,7 +19,7 @@ function entries(value: unknown, field: string, max: number): string[] {
 }
 
 export async function serviceVideoReferences(
-  body: Record<string, unknown>, provider: string, model: string, duration: string
+  body: Record<string, unknown>, provider: string, model: string, duration: string, signal?: AbortSignal
 ) {
   const limits: VideoLimits = videoReferenceLimits(provider, model, duration);
   const images = entries(body.reference_images, 'image_url', limits.images);
@@ -40,23 +42,18 @@ export async function serviceVideoReferences(
   }
   validateVideoImages(provider, files);
   let bytes = files.reduce((total, file) => total + Buffer.byteLength(file.data, 'base64'), 0);
-  const clips = [];
+  const sources = [];
   for (const url of videos) {
     const head = /^data:(video\/(?:mp4|quicktime));base64,/.exec(url);
     if (!head) throw new Error('Expected an inline base64 video_url');
     const data = url.slice(head[0].length);
     const size = Buffer.byteLength(data, 'base64');
     bytes += size;
-    if (bytes > limits.maxBytes || size > (limits.maxVideoBytes ?? limits.maxBytes)) {
+    if (bytes > limits.maxBytes || (!canTrimVideo(limits) && size > (limits.maxVideoBytes ?? limits.maxBytes))) {
       throw new Error('Video reference exceeds the upload limit');
     }
     if (!size || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('Invalid base64 video_url');
-    try {
-      clips.push(await readVideo({ type: head[1], size, buffer: Buffer.from(data, 'base64') }, limits));
-    } catch (error) {
-      if (error instanceof VideoInputError) throw error;
-      throw new Error('Invalid video_url media');
-    }
+    sources.push({ type: head[1], size, buffer: Buffer.from(data, 'base64') });
   }
   const referenceAudios = await readMinimaxAudios(audios.map(url => {
     const audio = parseDataUrl(url);
@@ -69,7 +66,12 @@ export async function serviceVideoReferences(
         !/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data)) throw new Error('Invalid base64 audio_url or size');
     return { type: audio.mimeType, size, buffer: Buffer.from(audio.data, 'base64') };
   }));
-  const problem = referenceError(limits, files.length, clips.map(clip => clip.seconds), bytes);
+  const prepared = await prepareVideoReferences(sources, limits, bytes, [], signal).catch(error => {
+    if (error instanceof VideoInputError) throw error;
+    throw new Error('Invalid video_url media');
+  });
+  const { clips } = prepared;
+  const problem = referenceError(limits, files.length, clips.map(clip => clip.seconds), prepared.bytes);
   if (problem) throw new Error(problem);
   return { files, referenceVideos: clips.map(clip => clip.file), referenceAudios };
 }

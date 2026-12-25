@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { Film, ImageIcon, Loader2, Sparkles } from 'lucide-react';
 import { submissionIntent, submitStudioGeneration, type SubmissionIntent } from '@/lib/generation-submit';
+import { canTrimVideo, clipDurationError, clipSeconds, encodeVideoTrims, type VideoTrim } from '@/lib/video-trim';
 import { buildReusableImageReferenceFromId } from '@/lib/generation-reference';
 import { resolveImageTarget, type ResolutionMap } from '@/lib/image-target';
 import {
@@ -80,7 +81,9 @@ function useUploads<T extends { file: File; preview: string }>() {
   const [items, setItems] = useState<T[]>([]);
   const active = useRef<T[]>([]);
   const replace = useCallback((next: T[]) => {
-    for (const item of active.current) if (!next.includes(item)) URL.revokeObjectURL(item.preview);
+    for (const item of active.current) {
+      if (!next.some(candidate => candidate.preview === item.preview)) URL.revokeObjectURL(item.preview);
+    }
     active.current = next;
     setItems(next);
   }, []);
@@ -98,8 +101,19 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [metadata, setMetadata] = useState<ClipMetadata>();
   const source = metadata?.id === referenceVideoId ? metadata : undefined;
+  const updateSource = useCallback((next: ClipMetadata) => {
+    setMetadata(previous => {
+      if (previous?.id !== next.id || !next.seconds) return next;
+      if (previous.seconds === next.seconds && previous.width === next.width && previous.height === next.height) return previous;
+      return { ...next, trim: previous.trim };
+    });
+  }, []);
   useEffect(() => {
-    if (!referenceVideoId || source) return;
+    if (!referenceVideoId) {
+      setMetadata(undefined);
+      return;
+    }
+    if (source) return;
     const timeout = setTimeout(() => setMetadata({ id: referenceVideoId, seconds: 0, width: 0, height: 0 }), 30000);
     return () => clearTimeout(timeout);
   }, [referenceVideoId, source]);
@@ -143,15 +157,17 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const duration = durations.find(d => d.value === durationChoice)?.value ??
     durations.find(d => d.value === output?.defaultDuration)?.value ?? durations[0]?.value;
   const limits: VideoLimits | undefined = video ? videoReferenceLimits(provider, model, duration) : imageVideoLimits(provider, model);
+  const adjustable = limits && canTrimVideo(limits);
+  const orderedClips = source ? [source, ...clips.items] : clips.items;
   const editing = limits?.edit && clipCount > 0;
   const editSeconds = referenceVideoId ? source?.seconds : clips.items[0]?.seconds;
   const tier = editing ? editTier(durations, editSeconds || 0) : durations.find(d => d.value === duration);
   const incompatible = (imageCount > 0 && !selected?.reference) || (clipCount > 0 && !selected?.videoReference);
-  const sourceError = referenceVideoId && !incompatible && limits && (
-    !source ? '正在读取参考视频…' : !source.seconds ? '无法读取参考视频，请移除后重新选择'
-      : source.seconds < limits.minSeconds || source.seconds > limits.maxSeconds
-        ? '参考视频时长须为 ' + limits.minSeconds + '–' + limits.maxSeconds + ' 秒'
-        : videoSizeError(limits, source.width, source.height)
+  const sourceError = !incompatible && limits && (
+    referenceVideoId && !source ? '正在读取参考视频…'
+      : clipCount > limits.videos ? '当前设置最多支持 ' + limits.videos + ' 段参考视频'
+        : clipDurationError(limits, orderedClips) ||
+          (source && !adjustable && videoSizeError(limits, source.width, source.height))
   );
   const cost = tier?.cost ?? selected?.cost;
   const maxImages = frameOnly ? frameCount : video && limits ? limits.images : imageReferenceLimit(provider, model, selected?.multiple);
@@ -192,6 +208,15 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
     clips.replace([]);
     if (h3) audios.replace([]);
     if (referenceId || referenceVideoId) onClearReference();
+  }
+
+  function changeTrim(index: number, trim?: VideoTrim) {
+    if (busy || !adjustable) return;
+    if (index === -1) {
+      if (source) setMetadata({ ...source, trim });
+      return;
+    }
+    clips.replace(clips.items.map((clip, i) => i === index ? { ...clip, trim } : clip));
   }
 
   function choose(id: string) {
@@ -241,10 +266,11 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
     const bytes = attachments.reduce((n, f) => n + f.size, 0);
     const imageBytes = imageReferenceMaxBytes(provider, model);
     const total = settings?.maxBytes ?? imageInputMaxBytes(provider, model);
-    const clipLimit = settings?.maxVideoBytes;
+    const prepare = settings && canTrimVideo(settings);
+    const clipLimit = !prepare && settings?.maxVideoBytes;
     const supported = video && settings && !frameOnly ? settings.images : maxImages;
-    const seconds = videos.map(clip => clip.seconds);
-    if (source) seconds.unshift(source.seconds);
+    const seconds = videos.map(clipSeconds);
+    if (source) seconds.unshift(clipSeconds(source));
     let message;
     if (incompatible) message = '该模型不支持已选素材，请切换模型或清除素材';
     else if (frameOnly && (videos.length || referenceVideoId || audio.length)) message = '首尾帧不能与参考视频或音频混用';
@@ -261,11 +287,13 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       message = '本站上传限制为合计 ' + formatUploadLimit(total);
     } else if (clipLimit && videos.some(c => c.file.size > clipLimit)) {
       message = '每段参考视频不能超过 ' + formatUploadLimit(clipLimit);
-    } else if (h3 && attachments.reduce((sum, file) => sum + 4 * Math.ceil(file.size / 3), promptBytes) >= H3_MAX_BODY_BYTES) {
+    } else if (h3 && [...files, ...audio.map(item => item.file)]
+      .reduce((sum, file) => sum + 4 * Math.ceil(file.size / 3), promptBytes) >= H3_MAX_BODY_BYTES) {
       message = '素材转为 Base64 后请求超过 64 MiB，请压缩素材';
-    } else if (settings && referenceError(settings, count, seconds, bytes)) {
-      message = h3 ? '参考视频最多 3 段，每段 2–15 秒，合计不超过 15 秒'
-        : settings.edit ? '编辑视频时不能同时使用图片' : '请检查当前时长支持的视频数量与总时长';
+    } else if (settings && seconds.length > settings.videos) {
+      message = '当前设置最多支持 ' + settings.videos + ' 段参考视频';
+    } else if (settings && !prepare && referenceError(settings, count, seconds, bytes)) {
+      message = settings.edit ? '编辑视频不能同时使用图片' : '请检查当前时长支持的视频数量与总时长';
     } else if (settings?.edit && seconds.length && !editTier(durations, seconds[0])) {
       message = '视频超出了已配置的时长档位';
     }
@@ -295,6 +323,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
         size: custom ? requestedPixels : auto ? 'auto' : undefined,
         quality: quality || undefined, referenceImageUrl: reference?.sourceUrl,
         referenceVideoId: referenceVideoId || undefined,
+        referenceVideoTrims: encodeVideoTrims(orderedClips),
         expectedImageCount: String(imageCount), expectedVideoCount: String(clipCount),
         ...(h3 ? { frameMode, generateAudio, expectedAudioCount: String(audioCount) } : {}),
       };
@@ -313,9 +342,10 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       } else {
         body = JSON.stringify(fields);
       }
+      // A proxy error can arrive after admission. Keep the key for unchanged manual retries.
+      unconfirmed.current = intent;
       const result = await submitStudioGeneration(selected.kind, body, intent.id, userId, () => setPhase('checking'));
       if (!result) {
-        unconfirmed.current = intent;
         toast({ title: '暂未确认提交结果', description: '输入已保留。请先查看生成结果，原样重试会沿用本次请求编号。' });
         return;
       }
@@ -362,16 +392,16 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
               {h3 ? <>
                 <p className="text-foreground">参考图最多 9 张，视频和音频各最多 3 段，合计最多 12 个素材。</p>
                 <p>首帧、尾帧各 1 张，可单独使用，不能和参考素材混用。复用作品排在同类上传素材之前。</p>
-                <p>本站支持 JPG、PNG、WebP，单图 ≤ 10 MiB。图片和视频每边 256–5760 像素，宽高比 0.4–2.5。</p>
-                <p>MP4 / MOV，每段 ≤ 50 MiB。H.264 / H.265，23.976–60 fps，音轨为 AAC 或 MP3。</p>
-                <p>MP3 / WAV，每段 ≤ 15 MiB。视频和音频均为每段 2–15 秒，每类合计 ≤ 15 秒。</p>
-                <p>上游素材合计 ≤ 128 MiB。JSON 请求含 Base64 ≤ 64 MiB，实际可上传的原文件合计须小于 48 MiB。</p>
+                <p>JPG、PNG、WebP，单图 ≤ 10 MiB，每边 256–5760 像素，宽高比 0.4–2.5。</p>
+                <p>MP4 / MOV，长视频可选段。每段 2–15 秒，视频合计最多 15 秒。自动适配尺寸、方向和帧率。</p>
+                <p>MP3 / WAV，每段 ≤ 15 MiB、2–15 秒，音频合计最多 15 秒。</p>
+                <p>处理后的视频每段 ≤ 50 MiB。上游请求含 Base64 最多 64 MiB，素材较大时请缩短选段。</p>
               </> : <>
                 <p className="text-foreground">最多 {maxImages} 张图、{limits.videos} 段视频</p>
                 {limits.fps ? <>
-                  <p>MP4 / MOV，恒定 24 fps，每段至少 4 秒、最多 50 MiB，合计最多 30 秒。请移除旋转信息。</p>
+                  <p>MP4 / MOV，支持 1080p 原片。每段至少 4 秒，视频合计最多 30 秒。长视频可选段。</p>
+                  <p>自动校正方向，等比适配模型尺寸和 24 fps。处理后每段最多 50 MiB。</p>
                   <p>输出越长，可用的参考图数量可能越少。</p>
-                  <p>支持 1280×720、720×1280、960×720、720×960、720×720、1680×720。</p>
                   <p>可用 @Image1、@Video1 指定素材，区分大小写。复用作品排在同类上传素材之前，未标注的素材也会发送。</p>
                 </> : <p>{limits.edit ? '编辑视频不能同时使用图片，沿用原片时长和比例。' : video ? '每段最多 ' + limits.maxSeconds + ' 秒。' : '视频合计建议不超过 ' + limits.maxTotalSeconds / 60 + ' 分钟，受模型上下文限制。'}</p>}
                 {provider === 'xai' && <p>单图作为首帧，多图可用 &lt;IMAGE_0&gt;、&lt;IMAGE_1&gt; 依次引用。</p>}
@@ -414,7 +444,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
                   }} />
               )}
               {selected.videoReference && limits && (clipCount > 0 || (!frameOnly && (!limits.edit || !imageCount))) && (
-                <ReferenceVideoInput sourceId={referenceVideoId} onMetadata={setMetadata}
+                <ReferenceVideoInput disabled={busy} sourceId={referenceVideoId} source={source} onMetadata={updateSource} onTrim={changeTrim}
                   onClearSource={() => { setMetadata(undefined); onClearReference('video'); }}
                   clips={clips.items} limits={frameOnly ? { ...limits, videos: 0 } : limits} onRemove={clips.remove} onBusy={setReading}
                   onAdd={items => {

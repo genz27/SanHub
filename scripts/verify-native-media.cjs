@@ -23,6 +23,41 @@ const { apiBase, imageDefaults, videoDefaults, supportsProvider } = require('../
 const { resolveImageStorageConfig } = require('../lib/db/system-config-image-storage');
 const { byteRange } = require('../lib/media-stream');
 
+test('video selection preserves order and enforces clip limits independently of output duration', async () => {
+  const { videoReferenceLimits, referenceError } = require('../lib/video-references');
+  const { clipDurationError, encodeVideoTrims } = require('../lib/video-trim');
+  const { parseVideoTrims, videoSubmission, VideoInputError } = require('../lib/video-upload');
+  const h3 = videoReferenceLimits('minimax', 'MiniMax-H3');
+  const muse = videoReferenceLimits('meta', 'muse-video-2.0');
+  const other = videoReferenceLimits('gemini', 'gemini-omni-1.2-flash');
+  const trim = { startMs: 15200, durationMs: 10000 };
+  const clips = [{ seconds: 5 }, { seconds: 30, trim }];
+  const encoded = encodeVideoTrims(clips);
+  assert.deepEqual(parseVideoTrims(encoded, 2, h3), [null, trim]);
+  assert.equal(encodeVideoTrims([clips[0]]), undefined);
+  assert.equal(clipDurationError(h3, clips), undefined);
+  assert.equal(clipDurationError(h3, [{ seconds: 15.05 }]), undefined);
+  assert.ok(clipDurationError(h3, [{ seconds: 30 }]));
+  assert.ok(clipDurationError(other, clips));
+  assert.ok(clipDurationError(muse, [{ seconds: 10, trim: { startMs: 0, durationMs: 3000 } }]));
+  assert.equal(clipDurationError(muse, [{ seconds: 30 }]), undefined);
+  assert.equal(referenceError(h3, 0, [50, 215, 95].map(n => n / 24), 5), undefined);
+  assert.equal(referenceError(muse, 0, [97, 433, 190].map(n => n / 24), 5), undefined);
+  assert.ok(referenceError(muse, 0, [4, 26.001], 5));
+  for (const item of [
+    {}, { ...trim, startMs: -1 }, { ...trim, startMs: 1.1 }, { ...trim, durationMs: '3000' },
+    { ...trim, durationMs: 15001 }, { ...trim, durationMs: 1999 }, { ...trim, endMs: 7000 },
+  ]) assert.throws(() => parseVideoTrims(JSON.stringify([item]), 1, h3), VideoInputError);
+  for (const [data, n, limits] of [
+    [encoded, 1, h3], [encoded, 2, other], [JSON.stringify([trim, trim]), 2, h3],
+    [null, 0, h3], ['{}', 1, h3], ['[', 1, muse], ['[]', 0, h3], ['x'.repeat(1025), 1, h3],
+  ]) assert.throws(() => parseVideoTrims(data, n, limits), VideoInputError);
+  const form = new FormData();
+  form.append('referenceVideoTrims', encoded);
+  form.append('referenceVideoTrims', encoded);
+  await assert.rejects(videoSubmission(new Request('https://app.invalid', { method: 'POST', body: form })), VideoInputError);
+});
+
 test('site copy uses SanHub defaults and preserves custom branding', () => {
   const { DEFAULT_SITE_NAME, DEFAULT_COPYRIGHT, DEFAULT_SITE_DESCRIPTION, resolveSiteCopy } = require('../lib/site-copy');
   assert.equal(DEFAULT_SITE_NAME, 'SanHub');
