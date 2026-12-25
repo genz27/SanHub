@@ -133,7 +133,7 @@ export function referenceError(limits: VideoLimits, images: number, clips: numbe
   if (clips.some(v => !Number.isFinite(v) || v <= 0 || v < limits.minSeconds || v > limits.maxSeconds)) {
     return 'Invalid reference video duration';
   }
-  if (clips.reduce((sum, v) => sum + v, 0) > limits.maxTotalSeconds) return 'Total reference duration exceeded';
+  if (clips.reduce((sum, v) => sum + v, 0) - limits.maxTotalSeconds > 1e-9) return 'Total reference duration exceeded';
 }
 
 // Editing inherits the source length. Use the smallest configured tier that covers the clip.

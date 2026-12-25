@@ -2,9 +2,31 @@ import { createHash } from 'node:crypto';
 import { formatUploadLimit, MAX_VIDEO_INPUT_BYTES, videoSizeError, type VideoLimits } from './video-references';
 import { MAX_REFERENCE_BYTES, validReference, type ReferenceImage } from './media-input';
 import { H3_MAX_AUDIOS } from './minimax-limits';
+import { canTrimVideo, type VideoTrim } from './video-trim';
 
 export class VideoInputError extends Error {}
 export type VideoSource = Blob | { type: string; size: number; buffer: Buffer };
+
+export function parseVideoTrims(value: unknown, count: number, limits: VideoLimits): (VideoTrim | null)[] {
+  if (value === undefined) return [];
+  const invalid = new VideoInputError('参考视频选段无效，请重新选择片段');
+  if (!count || !canTrimVideo(limits) || typeof value !== 'string' || value.length > 1024) throw invalid;
+  let items: unknown;
+  try { items = JSON.parse(value); } catch { throw invalid; }
+  if (!Array.isArray(items) || items.length !== count) throw invalid;
+  let minimumMs = 0;
+  return items.map(item => {
+    if (item !== null) {
+      if (typeof item !== 'object' || Array.isArray(item) || Object.keys(item).length !== 2 ||
+          !Number.isSafeInteger(item.startMs) || item.startMs < 0 ||
+          !Number.isSafeInteger(item.durationMs) || item.durationMs < limits.minSeconds * 1000 ||
+          item.durationMs > limits.maxSeconds * 1000 || !Number.isSafeInteger(item.startMs + item.durationMs)) throw invalid;
+    }
+    minimumMs += item?.durationMs ?? limits.minSeconds * 1000;
+    if (minimumMs > limits.maxTotalSeconds * 1000) throw invalid;
+    return item;
+  });
+}
 
 // The app accepts inline JPEG, PNG and WebP images. Read the header without
 // rasterising high-resolution images into application memory.
@@ -65,7 +87,7 @@ export async function videoSubmission(request: Request, maxVideos = 5) {
   }
   const form = await body.formData();
   for (const field of ['expectedImageCount', 'expectedVideoCount', 'expectedAudioCount', 'referenceImageUrl',
-    'referenceVideoId', 'frameMode', 'generateAudio']) {
+    'referenceVideoId', 'referenceVideoTrims', 'clientRequestId', 'frameMode', 'generateAudio']) {
     if (form.getAll(field).length > 1) throw new VideoInputError('Duplicate reference parameter');
   }
   let total = 0;
@@ -159,11 +181,11 @@ function aacOrMp3(entry: Buffer) {
 
 // Check both the display transform and the encoded dimensions. Portrait phone
 // videos often use a landscape track with a 90-degree display transform.
-function checkGeometry(track: Buffer, table: Buffer, limits: VideoLimits) {
+function checkGeometry(track: Buffer, table: Buffer, limits: VideoLimits, requireUpright: boolean) {
   const [header] = boxes(track, 'tkhd');
   const matrix = header[0] === 1 ? 52 : 40;
   const h3 = limits.minimax;
-  if (!h3 && (header.readInt32BE(matrix) !== 65536 || header.readInt32BE(matrix + 4) !== 0 ||
+  if ((!h3 || requireUpright) && (header.readInt32BE(matrix) !== 65536 || header.readInt32BE(matrix + 4) !== 0 ||
       header.readInt32BE(matrix + 12) !== 0 || header.readInt32BE(matrix + 16) !== 65536)) {
     throw new VideoInputError('参考视频不能带旋转信息，请先将旋转应用到画面');
   }
@@ -207,7 +229,7 @@ function checkFrameRate(table: Buffer, timescale: number, ticks: number, limits:
   if (frames !== count || elapsed !== ticks) throw error;
 }
 
-export async function readVideo(file: VideoSource, limits: VideoLimits) {
+export async function readVideo(file: VideoSource, limits: VideoLimits, requireUpright = false) {
   const max = limits.maxVideoBytes ?? limits.maxBytes;
   if (file.size > max) throw new VideoInputError('单段参考视频不能超过 ' + formatUploadLimit(max));
   if (!file.size ||
@@ -220,6 +242,17 @@ export async function readVideo(file: VideoSource, limits: VideoLimits) {
   const movies = boxes(bytes, 'moov');
   if (movies.length !== 1 || !boxes(bytes, 'mdat').some(data => data.length)) throw new Error('Invalid video');
   const [movie] = movies;
+  if (requireUpright) {
+    // A long audio track or edit list can extend the presentation beyond the video track.
+    const [header] = boxes(movie, 'mvhd');
+    if (header) {
+      const scale = header.readUInt32BE(header[0] === 1 ? 20 : 12);
+      const ticks = header[0] === 1 ? Number(header.readBigUInt64BE(24)) : header.readUInt32BE(16);
+      if (!scale || header[0] > 1 || ticks / scale > limits.maxSeconds) {
+        throw new VideoInputError('参考视频总时长超限，请重新选段');
+      }
+    }
+  }
   let seconds: number | undefined;
   for (const track of boxes(movie, 'trak')) {
     const [media] = boxes(track, 'mdia');
@@ -245,7 +278,7 @@ export async function readVideo(file: VideoSource, limits: VideoLimits) {
     if (h3 || limits.fps || limits.sizes?.length) {
       const [info] = boxes(media, 'minf');
       const [table] = boxes(info, 'stbl');
-      if (h3 || limits.sizes?.length) checkGeometry(track, table, limits);
+      if (h3 || limits.sizes?.length) checkGeometry(track, table, limits, requireUpright);
       if (h3 || limits.fps) checkFrameRate(table, timescale, ticks, limits);
     }
   }

@@ -64,7 +64,9 @@ export async function POST(request: NextRequest) {
     if (!submission) return invalid('Invalid image request or upload too large');
     const { data: body, videos, audios } = submission;
     if (audios.length || body?.expectedAudioCount !== undefined || body?.reference_audios !== undefined ||
-        body?.frameMode !== undefined || body?.generateAudio !== undefined) return invalid('Unsupported image parameter');
+        body?.frameMode !== undefined || body?.generateAudio !== undefined || body?.referenceVideoTrims !== undefined) {
+      return invalid('Unsupported image parameter');
+    }
     if (!body || typeof body.modelId !== 'string' || typeof body.prompt !== 'string') {
       return invalid('Model and prompt are required');
     }

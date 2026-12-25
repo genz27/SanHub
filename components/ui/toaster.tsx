@@ -209,6 +209,23 @@ function dispatch(action: Action) {
   listeners.forEach((listener) => listener(memoryState));
 }
 
+const textKeys = ['title', 'description', 'variant'];
+const storedTextKeys = [...textKeys, 'id', 'open', 'onOpenChange'];
+
+function openTextToast(props: Omit<ToasterToast, 'id'>) {
+  const { title, description, variant = 'default' } = props;
+  if ((!title && !description) ||
+      (title != null && typeof title !== 'string') ||
+      (description != null && typeof description !== 'string') ||
+      !Object.keys(props).every(key => textKeys.includes(key))) return;
+
+  return memoryState.toasts.find(item =>
+    item.open && item.title === title && item.description === description &&
+    (item.variant === undefined ? 'default' : item.variant) === variant &&
+    Object.keys(item).every(key => storedTextKeys.includes(key))
+  );
+}
+
 function toast({
   ...props
 }: Omit<ToasterToast, 'id'>) {
@@ -218,12 +235,16 @@ function toast({
     if (isNetworkMessage(props.description)) props.description = message;
     props.variant = 'default';
   }
-  const id = genId();
+  const existing = openTextToast(props);
+  const id = existing?.id ?? genId();
 
   const update = (props: ToasterToast) =>
     dispatch({ type: 'UPDATE_TOAST', toast: { ...props, id } });
 
   const dismiss = () => dispatch({ type: 'DISMISS_TOAST', toastId: id });
+
+  // Reuse the live notification without restarting its timer or announcing it again.
+  if (existing) return { id, dismiss, update };
 
   dispatch({
     type: 'ADD_TOAST',

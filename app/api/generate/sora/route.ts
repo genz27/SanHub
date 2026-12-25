@@ -1,6 +1,7 @@
 import { readMinimaxAudios } from '@/lib/minimax-input';
-import { H3_MAX_BODY_BYTES } from '@/lib/minimax-limits';
-import { readVideo, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
+import { prepareVideoReferences } from '@/lib/video-prepare';
+import { canTrimVideo } from '@/lib/video-trim';
+import { parseVideoTrims, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
 import { editTier, formatUploadLimit, referenceError, videoReferenceLimits, type VideoLimits } from '@/lib/video-references';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -65,6 +66,7 @@ export async function POST(request: NextRequest) {
         (!imageCount && !videoCount && !model.features.textToVideo) || (limits.edit && imageCount && videoCount)) {
       return NextResponse.json({ error: 'Unsupported video mode' }, { status: 400 });
     }
+    const trims = parseVideoTrims(body.referenceVideoTrims, videoCount, limits);
     const origin = request.nextUrl.origin;
     let bytes = files.reduce((sum: number, file: { data: string }) =>
       sum + Buffer.byteLength(file.data.slice(file.data.indexOf(',') + 1), 'base64'), 0) +
@@ -74,23 +76,24 @@ export async function POST(request: NextRequest) {
     }
     bytes = await addStoredReferences(sources, files, videos, {
       userId: session.user.id, signal: request.signal, maxBytes: limits.maxBytes,
-      maxImageBytes: MAX_REFERENCE_BYTES, maxVideoBytes: limits.maxVideoBytes, bytes,
+      maxImageBytes: MAX_REFERENCE_BYTES, maxVideoBytes: canTrimVideo(limits) ? undefined : limits.maxVideoBytes, bytes,
     });
-    if (limits.minimax && bytes * 4 / 3 >= H3_MAX_BODY_BYTES) {
-      return NextResponse.json({ error: 'H3 编码后请求体不能超过 64 MiB，请压缩素材' }, { status: 400 });
-    }
-    let clips;
+    let prepared;
     let referenceAudios;
     try {
       referenceAudios = await readMinimaxAudios(audios);
       validateVideoImages(config.channel.type, files);
-      clips = await Promise.all(videos.map(video => readVideo(video, limits)));
+      prepared = await prepareVideoReferences(videos, limits, bytes, trims, request.signal);
     } catch (error) {
       const message = error instanceof VideoInputError ? error.message : '无法读取参考视频，请检查格式和视频轨道';
       return NextResponse.json({ error: message }, { status: 400 });
     }
-    const problem = referenceError(limits, files.length, clips.map(clip => clip.seconds), bytes);
-    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    const { clips } = prepared;
+    const problem = referenceError(limits, files.length, clips.map(clip => clip.seconds), prepared.bytes);
+    if (problem) {
+      const error = canTrimVideo(limits) ? '参考视频总时长不能超过 ' + limits.maxTotalSeconds + ' 秒，请调整选段' : problem;
+      return NextResponse.json({ error }, { status: 400 });
+    }
     const referenceVideos = clips.map(clip => clip.file);
     const editing = limits.edit && clips.length > 0;
     let options;
@@ -113,6 +116,7 @@ export async function POST(request: NextRequest) {
       aspectRatio: options.inheritRatio ? undefined : options.ratio,
       resolution: options.resolution, duration: options.duration.value, progress: 0,
     };
+    if (request.signal.aborted) return NextResponse.json({ error: '已取消提交' }, { status: 408 });
     const { generation, created } = await admitGeneration({
       userId: session.user.id, type: 'sora-video', prompt, params,
       resultUrl: '', cost: options.duration.cost, status: 'pending', balancePrecharged: true,
