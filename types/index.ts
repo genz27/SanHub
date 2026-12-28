@@ -225,6 +225,9 @@ export interface ImageModelFeatures {
 
 // 图像渠道配置
 export interface ImageChannel {
+  upscale2k?: boolean;
+  upscale4k?: boolean;
+  hasUpscaleKey?: boolean;
   id: string;
   name: string;              // 渠道名称，如 "NEWAPI", "ModelScope"
   type: ChannelType;         // 渠道类型，决定请求方式

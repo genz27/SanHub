@@ -53,8 +53,11 @@ export function imageRequestOptions(type: string, model: ImageModel, body: Optio
   if (alternate && normalizeAspectRatio(alternate) !== normalizeAspectRatio(rawRatio)) {
     throw new Error('Conflicting image aspect ratios');
   }
-  if (alias && rawRatio === 'auto' && !rawTier && (!rawSize || rawSize === 'auto')) {
-    return { size: 'auto', quality, aspectRatio: undefined, imageSize: undefined };
+  const automatic = (rawSize === 'auto' && (!rawRatio || rawRatio === 'auto')) ||
+    (rawRatio === 'auto' && !rawSize);
+  if (automatic && validImagePixels(type, id, 'auto')) {
+    if (rawTier && !model.imageSizes?.includes(rawTier)) throw new Error('Unsupported image size or aspect ratio');
+    return { size: 'auto', quality, aspectRatio: undefined, imageSize: rawTier };
   }
   const size = rawSize === 'auto' && type !== 'xai' ? rawSize : normalizePixelSize(rawSize);
   const sizeRatio = !size ? normalizeAspectRatio(rawSize) : undefined;

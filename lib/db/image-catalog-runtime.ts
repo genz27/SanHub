@@ -1,5 +1,6 @@
 import type { ChannelType, ImageChannel, ImageModel } from '@/types';
 import { withImageCapabilities } from '../image-capabilities';
+import { channelTiers, withChannelTiers, type UpscaleTier } from '../image-upscale';
 import { getAdapter } from './connection';
 import { parseImageFeatures, parseImageResolutions, parseImageStringArray } from './image-catalog-parse';
 import { ensureDatabase } from './ready';
@@ -10,6 +11,7 @@ export async function getImageModelWithChannel(modelId: string): Promise<{
   channel: ImageChannel;
   effectiveBaseUrl: string;
   effectiveApiKey: string;
+  upscale?: { tiers: UpscaleTier[]; nativeSize?: string };
 } | null> {
   return withCache(`${CacheKeys.IMAGE_MODELS}full:${modelId}`, CacheTTL.IMAGE_MODELS, async () => {
     await ensureDatabase();
@@ -23,9 +25,10 @@ export async function getImageModelWithChannel(modelId: string): Promise<{
          m.enabled, m.cost_per_generation,
          c.id AS channel_row_id, c.type AS channel_type,
          c.base_url AS channel_base_url, c.api_key AS channel_api_key,
-         c.enabled AS channel_enabled
+         c.enabled AS channel_enabled, u.tier_2k, u.tier_4k
        FROM image_models m
        INNER JOIN image_channels c ON c.id = m.channel_id
+       LEFT JOIN image_channel_upscale u ON u.channel_id = c.id
        WHERE m.id = ?`,
       [modelId]
     );
@@ -66,8 +69,11 @@ export async function getImageModelWithChannel(modelId: string): Promise<{
       updatedAt: 0,
     };
 
+    const native = withImageCapabilities(channel.type, model.apiModel, model);
+    const tiers = channelTiers(native, row);
     return {
-      model: withImageCapabilities(channel.type, model.apiModel, model),
+      model: withChannelTiers(native, tiers),
+      upscale: tiers.length ? { tiers, nativeSize: native.imageSizes?.[0] } : undefined,
       channel,
       effectiveBaseUrl: model.baseUrl || channel.baseUrl,
       effectiveApiKey: model.apiKey || channel.apiKey,

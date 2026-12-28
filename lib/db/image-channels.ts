@@ -4,6 +4,7 @@ import type {
   ChannelType,
 } from '@/types';
 import { getAdapter } from './connection';
+import { upscaleWrites, type UpscaleSettings } from './image-upscale';
 import { ensureDatabase } from './ready';
 import { generateId } from '../utils';
 import {
@@ -23,8 +24,9 @@ import {
 // ========================================
 
 // 获取所有图像渠道
-const IMAGE_CHANNEL_COLUMNS =
-  'id, name, type, base_url, api_key, enabled, created_at, updated_at';
+const IMAGE_CHANNEL_SELECT = `SELECT c.id, c.name, c.type, c.base_url, c.api_key, c.enabled, c.created_at, c.updated_at,
+  u.channel_id AS key_owner, u.tier_2k, u.tier_4k
+  FROM image_channels c LEFT JOIN image_channel_upscale u ON u.channel_id = c.id`;
 const IMAGE_CHANNEL_AUTH_COLUMNS = 'id, type, base_url, api_key, enabled';
 
 function mapImageChannelRow(row: any): ImageChannel {
@@ -34,6 +36,9 @@ function mapImageChannelRow(row: any): ImageChannel {
     type: row.type as ChannelType,
     baseUrl: row.base_url || '',
     apiKey: row.api_key || '',
+    hasUpscaleKey: Boolean(row.key_owner),
+    upscale2k: Boolean(row.tier_2k),
+    upscale4k: Boolean(row.tier_4k),
     enabled: Boolean(row.enabled),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -49,7 +54,7 @@ export async function getImageChannels(enabledOnly = false): Promise<ImageChanne
       const db = getAdapter();
       const sql = enabledOnly
         ? `SELECT ${IMAGE_CHANNEL_AUTH_COLUMNS} FROM image_channels WHERE enabled = 1 ORDER BY created_at ASC`
-        : `SELECT ${IMAGE_CHANNEL_COLUMNS} FROM image_channels ORDER BY created_at ASC`;
+        : `${IMAGE_CHANNEL_SELECT} ORDER BY c.created_at ASC`;
       const [rows] = await db.execute(sql);
       return (rows as any[]).map(mapImageChannelRow);
     }
@@ -63,7 +68,7 @@ export async function getImageChannel(id: string): Promise<ImageChannel | null> 
     const db = getAdapter();
 
     const [rows] = await db.execute(
-      `SELECT ${IMAGE_CHANNEL_AUTH_COLUMNS} FROM image_channels WHERE id = ?`,
+      `${IMAGE_CHANNEL_SELECT} WHERE c.id = ?`,
       [id]
     );
     const channels = rows as any[];
@@ -74,7 +79,8 @@ export async function getImageChannel(id: string): Promise<ImageChannel | null> 
 
 // 创建图像渠道
 export async function createImageChannel(
-  channel: Omit<ImageChannel, 'id' | 'createdAt' | 'updatedAt'>
+  channel: Omit<ImageChannel, 'id' | 'createdAt' | 'updatedAt'>,
+  settings?: UpscaleSettings
 ): Promise<ImageChannel> {
   await ensureDatabase();
   const db = getAdapter();
@@ -82,20 +88,22 @@ export async function createImageChannel(
   const id = generateId();
   const now = Date.now();
 
-  await db.execute(
-    `INSERT INTO image_channels (id, name, type, base_url, api_key, enabled, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, channel.name, channel.type, channel.baseUrl, channel.apiKey, channel.enabled ? 1 : 0, now, now]
-  );
+  await db.writeAtomically([{
+    sql: `INSERT INTO image_channels (id, name, type, base_url, api_key, enabled, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    params: [id, channel.name, channel.type, channel.baseUrl, channel.apiKey, channel.enabled ? 1 : 0, now, now],
+  }, ...upscaleWrites(id, settings)]);
 
   invalidateImageCatalogCache();
-  return { ...channel, id, createdAt: now, updatedAt: now };
+  return { ...channel, id, createdAt: now, updatedAt: now, hasUpscaleKey: !!settings?.upscaleApiKey,
+    upscale2k: !!settings?.upscale2k, upscale4k: !!settings?.upscale4k };
 }
 
 // 更新图像渠道
 export async function updateImageChannel(
   id: string,
-  updates: Partial<Omit<ImageChannel, 'id' | 'createdAt' | 'updatedAt'>>
+  updates: Partial<Omit<ImageChannel, 'id' | 'createdAt' | 'updatedAt'>>,
+  settings?: UpscaleSettings
 ): Promise<ImageChannel | null> {
   await ensureDatabase();
   const db = getAdapter();
@@ -110,11 +118,14 @@ export async function updateImageChannel(
   if (updates.enabled !== undefined) { fields.push('enabled = ?'); values.push(updates.enabled ? 1 : 0); }
 
   values.push(id);
-  await db.execute(`UPDATE image_channels SET ${fields.join(', ')} WHERE id = ?`, values);
+  await db.writeAtomically([{
+    sql: `UPDATE image_channels SET ${fields.join(', ')} WHERE id = ?`, params: values,
+    requireChange: settings ? 'Missing channel' : undefined,
+  }, ...upscaleWrites(id, settings)]);
 
   invalidateImageCatalogCache();
   const [rows] = await db.execute(
-    `SELECT ${IMAGE_CHANNEL_COLUMNS} FROM image_channels WHERE id = ?`,
+    `${IMAGE_CHANNEL_SELECT} WHERE c.id = ?`,
     [id]
   );
   const channels = rows as any[];
@@ -127,11 +138,13 @@ export async function deleteImageChannel(id: string): Promise<boolean> {
   const db = getAdapter();
 
   // 先删除该渠道下的所有模型
-  await db.execute('DELETE FROM image_models WHERE channel_id = ?', [id]);
-
-  const [result] = await db.execute('DELETE FROM image_channels WHERE id = ?', [id]);
+  const [, , removed] = await db.writeAtomically([
+    { sql: 'DELETE FROM image_models WHERE channel_id = ?', params: [id] },
+    { sql: 'DELETE FROM image_channel_upscale WHERE channel_id = ?', params: [id] },
+    { sql: 'DELETE FROM image_channels WHERE id = ?', params: [id] },
+  ]);
   invalidateImageCatalogCache();
-  return (result as any).affectedRows > 0;
+  return removed > 0;
 }
 
 const IMAGE_MODEL_COLUMNS = `
