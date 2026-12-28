@@ -12,6 +12,7 @@ import {
   Megaphone,
   Globe,
   Image,
+  ScanText,
   Video,
   BarChart3,
   History,
@@ -52,6 +53,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { href: '/admin/image-channels', label: '图像渠道', icon: Image, roles: ['admin'] },
       { href: '/admin/video-channels', label: '视频渠道', icon: Video, roles: ['admin'] },
+      { href: '/admin/language-channels', label: '语言模型渠道', icon: ScanText, roles: ['admin'] },
     ],
   },
   {

@@ -25,6 +25,7 @@ import { CustomSelect } from '@/components/ui/select-custom';
 import { toast } from '@/components/ui/toaster';
 import { GenerationAdvancedPanel } from './generation-advanced-panel';
 import { InlineToggle } from './inline-toggle';
+import { ExtractPromptButton, usePromptSuggestion } from './prompt-tools';
 import { OptionChipGroup } from './option-chip-group';
 import { ReferenceImageInput, type ReferenceImageItem } from './reference-image-input';
 import { ReferenceVideoInput, type Clip, type ClipMetadata } from './reference-video-input';
@@ -207,6 +208,11 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
     label: (m.kind === 'image' ? '图片' : '视频') + ' · ' + m.name, description: m.description || providers[m.provider]?.label, highlight: m.highlight,
   })), [models]);
   const busy = phase !== 'idle' || reading;
+  const appendPrompt = useCallback((text: string) => {
+    setPrompt(current => current ? current + '\n' + text : text);
+    requestAnimationFrame(() => textarea.current?.focus());
+  }, []);
+  usePromptSuggestion(appendPrompt, busy);
 
   function clearMedia() {
     images.replace([]);
@@ -391,6 +397,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
             <CustomSelect value={modelKey(selected)} options={options} disabled={busy} placeholder="选择模型"
               label="选择模型" className="rounded-lg py-1.5 text-xs" onValueChange={choose} />
           </div>
+          <ExtractPromptButton source={sourceImageUrl ? { url: sourceImageUrl, kind: 'image' }
+            : images.items[0]?.file ?? (sourceVideoUrl ? { url: sourceVideoUrl, kind: 'video' } : clips.items[0]?.file)} />
           {selected.videoReference && limits && limits.videos > 0 && <details key={modelKey(selected)} className="max-lg:contents lg:relative text-[11px] text-muted-foreground">
             <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">素材要求</summary>
             <div className="max-lg:basis-full space-y-1.5 rounded-xl border bg-card p-3 text-xs leading-5 lg:absolute lg:left-0 lg:bottom-full lg:z-30 lg:mb-2 lg:w-64 lg:max-h-[40dvh] lg:overflow-y-auto lg:shadow-xl">

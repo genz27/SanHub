@@ -16,6 +16,7 @@ import type { Generation } from '@/types';
 import { displayPromptTitle } from '@/lib/region-edit-document';
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
 import { HistoryReferenceLink, ReferenceCounts } from './reuse-reference';
+import { ExtractPromptButton } from '@/components/generator/prompt-tools';
 
 export type HistoryMediaBadge = {
   label: string;
@@ -208,6 +209,8 @@ export function FullscreenViewer({
                   {badge.label}
                 </span>
                 <ReferenceCounts generation={gen} />
+                {gen.resultUrl && <ExtractPromptButton source={{ url: gen.resultUrl, kind: isVideo ? 'video' : 'image' }}
+                  onApply={onClose} />}
                 {gen.resultUrl && (
                   <button
                     onClick={async () => {
