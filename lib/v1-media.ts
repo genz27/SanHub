@@ -66,7 +66,7 @@ export async function serviceContent(request: NextRequest, id: string, video: bo
   }
   if (/^https?:\/\//i.test(url) || url.startsWith('/cache/s3?')) {
     const { streamProtectedMedia } = await import('./protected-media');
-    return streamProtectedMedia(request, url, id, video, true);
+    return streamProtectedMedia(request, url, id, video, 'service');
   }
   const parsed = parseDataUrl(url);
   if (!parsed || !parsed.mimeType.startsWith(video ? 'video/' : 'image/')) {

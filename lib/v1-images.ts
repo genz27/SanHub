@@ -46,7 +46,7 @@ async function imageData(id: string, url: string, format: string | undefined, or
     const { readResponseBuffer } = await import('./safe-fetch');
     // Only replay the authorized generation's object. Never forward client range or auth headers.
     const request = new Request(origin, { signal: AbortSignal.timeout(120000) });
-    const response = await streamProtectedMedia(request, url, id, false, true);
+    const response = await streamProtectedMedia(request, url, id, false, 'inline');
     if (response.status !== 200) {
       await response.body?.cancel();
       throw new Error('Unavailable image output');
