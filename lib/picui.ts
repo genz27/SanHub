@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ImageBucketConfig } from '@/types';
 import { getImageStorageConfig } from './db/system-config-image-storage';
 import { fetchWithRetry } from './http-retry';
+import { createR2Preview } from './r2-preview';
 import { getS3Client, loadS3Sdk } from './s3-cache';
 import { LOCAL_STORAGE_ID } from './storage-presets';
 import { loadUndici } from './undici-http';
@@ -168,35 +169,44 @@ export async function uploadStreamToImageBucket(
     throw new Error('Invalid upload length');
   }
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  let preview: Awaited<ReturnType<typeof createR2Preview>>;
   let remaining = length;
   const checked = new Transform({
     transform(chunk: Buffer, _encoding, done) {
       remaining -= chunk.byteLength;
       if (remaining < 0) return done(new Error('Upload exceeds content length'));
-      done(null, chunk);
+      if (!preview) return done(null, chunk);
+      preview.write(chunk).then(() => done(null, chunk), done);
     },
     flush(done) {
       done(remaining === 0 ? null : new Error('Incomplete upload'));
     },
   });
 
-  // Couple the producer and request so either side failing stops both streams.
+  // The source can fail while waiting for the bucket or a preview slot.
+  readable.once('error', abort);
   try {
+    const bucket = await resolveDefaultImageBucket();
+    if (!bucket || bucket.provider !== 's3-compatible') throw new Error('No S3 bucket selected');
+    const type = mimeType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+    const key = buildObjectKey(bucket, ensureFilenameExtension(filename, getExtensionForMime(type)));
+    preview = await createR2Preview(bucket, key, type, length, undefined, controller.signal);
+    controller.signal.throwIfAborted();
     const [, url] = await Promise.all([
       pipeline(readable, checked),
-      resolveDefaultImageBucket().then((bucket) => {
-        if (!bucket || bucket.provider !== 's3-compatible') throw new Error('No S3 bucket selected');
-        const type = mimeType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
-        const key = buildObjectKey(bucket, ensureFilenameExtension(filename, getExtensionForMime(type)));
-        return putS3Object(bucket, checked, length, type, key, controller.signal);
-      }),
+      putS3Object(bucket, checked, length, type, key, controller.signal),
     ]);
+    await preview?.publish(putS3Object);
     return url;
   } catch {
     controller.abort();
     readable.destroy();
     checked.destroy();
     throw new Error('Failed to upload media stream');
+  } finally {
+    readable.off('error', abort);
+    await preview?.dispose();
   }
 }
 
@@ -205,7 +215,15 @@ async function uploadPayloadToBucket(
   payload: UploadPayload
 ): Promise<string | null> {
   if (bucket.provider === 's3-compatible') {
-    return putS3Object(bucket, payload.buffer, payload.buffer.length, payload.mimeType, payload.objectKey);
+    const { buffer, mimeType, objectKey } = payload;
+    const url = await putS3Object(bucket, buffer, buffer.length, mimeType, objectKey);
+    const preview = await createR2Preview(bucket, objectKey, mimeType, buffer.length, buffer);
+    try {
+      await preview?.publish(putS3Object);
+    } finally {
+      await preview?.dispose();
+    }
+    return url;
   }
 
   if (!payload.mimeType.startsWith('image/')) {

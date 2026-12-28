@@ -1,5 +1,6 @@
 import { assertSafeUrl } from './safe-fetch';
 import { bucketPointer, fetchBucketObject } from './s3-cache';
+import { edgeMediaResponse } from './r2-edge';
 
 const allowed = /^(image\/(png|jpe?g|webp|gif|avif|bmp)|video\/(mp4|webm|quicktime|mpeg))$/;
 const contentHeaders = ['etag', 'last-modified', 'content-length', 'content-range', 'accept-ranges'];
@@ -30,7 +31,10 @@ export async function openExternalMedia(value: string, request?: Request) {
   throw new Error('Too many redirects');
 }
 
-export async function streamProtectedMedia(request: Request, value: string, id: string, video: boolean, service = false) {
+export async function streamProtectedMedia(
+  request: Request, value: string, id: string, video: boolean, audience: 'account' | 'service' | 'inline' = 'account'
+) {
+  const service = audience !== 'account';
   const headers = new Headers({
     'Cache-Control': service ? 'private, no-store' : 'private, no-cache, must-revalidate',
     'Vary': service ? 'Authorization' : 'Cookie',
@@ -42,6 +46,10 @@ export async function streamProtectedMedia(request: Request, value: string, id: 
   if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return new Response(null, { status: 416, headers });
   try {
     const pointer = bucketPointer(value, id);
+    if (pointer && audience !== 'inline') {
+      const edge = await edgeMediaResponse(request, pointer, id, video, service);
+      if (edge) return edge;
+    }
     if (pointer && !service) {
       const { bucketMedia } = await import('./bucket-preview');
       const response = await bucketMedia(request, pointer, id, video, headers);
