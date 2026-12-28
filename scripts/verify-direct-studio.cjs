@@ -20,6 +20,7 @@ const { MediaStudio } = require('../components/generator/media-studio');
 const { ReferenceVideoInput } = require('../components/generator/reference-video-input');
 const { VideoTrimDialog } = require('../components/generator/video-trim-dialog');
 const { ResultGallery } = require('../components/generator/result-gallery');
+const { HistoryMediaList } = require('../components/history/history-media-list');
 const { ResultGalleryLightbox } = require('../components/generator/result-gallery-lightbox');
 const { GenerationReferenceImages } = require('../components/generator/generation-reference-images');
 const { GalleryVideo } = require('../components/ui/video-playback');
@@ -229,6 +230,22 @@ test('a failed range request switches to the renewed video URL and resumes the c
   replacement.props.onLoadedMetadata({ currentTarget: element });
   assert.equal(element.currentTime, 2.2);
   assert.equal(resumed, 1);
+});
+
+test('studio and history show status without estimated progress for image and video jobs', t => {
+  t.mock.method(React, 'useLayoutEffect', () => {});
+  const tasks = [
+    { id: 'a', type: 'gemini-image', status: 'processing', progress: 10, prompt: 'one', createdAt: 1 },
+    { id: 'b', type: 'sora-video', status: 'pending', progress: 30, prompt: 'two', createdAt: 2 },
+  ];
+  const studio = render(ResultGallery, { tasks, generations: [], onRemoveTask() {} });
+  const history = render(HistoryMediaList, { tasks, generations: [], resolveTaskBadge: () => ({ label: 'model' }) });
+  for (const html of [studio, history]) {
+    assert.match(html, /role="status"[^>]*>\u751f\u6210\u4e2d</);
+    assert.match(html, /role="status"[^>]*>\u6392\u961f\u4e2d</);
+    assert.doesNotMatch(html, /task-progress|stroke-dashoffset|10%|30%|\u5269\u4f59/);
+  }
+  assert.match(studio, /aria-label="\u53d6\u6d88\u4efb\u52a1"/);
 });
 
 test('open lightbox tracks current results by ID and closes when authorization disappears', t => {

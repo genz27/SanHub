@@ -196,68 +196,34 @@ function PendingTaskCard({
   task: HistoryPendingTask;
   badge: HistoryBadge;
 }) {
-  const progress = task.progress || 0;
   const isVideo = isVideoGenerationType(task.type);
-  const remainingMinutes = progress > 0 ? Math.max(1, Math.ceil((100 - progress) / 35)) : 2;
 
   return (
-    <div className="w-full flex flex-col sm:flex-row gap-4 p-4 bg-card/20 border border-sky-500/20 hover:border-sky-500/30 rounded-2xl transition-all duration-300 relative group">
-      <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 flex items-center justify-center shrink-0 relative overflow-hidden select-none">
-        <span className="absolute top-1 left-1 z-10 px-2 py-0.5 rounded bg-sky-500/20 text-sky-400 text-[9px] font-medium border border-sky-500/20">
-          生成中
-        </span>
-
-        <div className="relative w-12 h-12 flex items-center justify-center">
-          <svg className="w-full h-full transform -rotate-90">
-            <circle cx="24" cy="24" r="18" stroke="currentColor" className="text-border/30" strokeWidth="2.5" fill="transparent" />
-            <circle
-              cx="24"
-              cy="24"
-              r="18"
-              stroke="currentColor"
-              className="text-sky-400 transition-all duration-500"
-              strokeWidth="2.5"
-              fill="transparent"
-              strokeDasharray={2 * Math.PI * 18}
-              strokeDashoffset={2 * Math.PI * 18 * (1 - progress / 100)}
-            />
-          </svg>
-          <span className="absolute text-[10px] font-mono font-medium text-sky-300">{progress}%</span>
-        </div>
+    <div className="w-full flex items-center gap-4 p-4 bg-card/20 border border-sky-500/20 hover:border-sky-500/30 rounded-2xl transition-colors">
+      <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-card/50 border border-border/60 grid place-items-center shrink-0 select-none">
+        <p role="status" className="text-center text-xs sm:text-sm font-medium text-foreground/80">
+          {task.status === 'processing' ? '生成中' : '排队中'}
+        </p>
       </div>
 
-      <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
-        <div>
-          <div className="flex items-start justify-between gap-3 mb-1.5">
-            <h3 className="text-sm font-medium text-foreground line-clamp-1 flex-1 pr-2">
-              {displayPromptTitle(task.prompt)}
-            </h3>
-            <span className="text-[10px] text-foreground/45 font-medium px-2 py-0.5 bg-card/30 border border-border/50 rounded-md whitespace-nowrap hidden sm:inline-block">
-              {badge.label}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/50">
-            <span className="px-2 py-0.5 bg-card/45 border border-border/60 rounded-md text-[10px] text-foreground/60 flex items-center gap-1 font-medium select-none">
-              {isVideo ? <Video className="w-3 h-3 text-sky-400" /> : <ImageIcon className="w-3 h-3 text-emerald-400" />}
-              {isVideo ? '视频' : '图像'}
-            </span>
-            <span className="text-[10px] text-foreground/40 flex items-center gap-1 font-light select-none">
-              <Calendar className="w-3 h-3 text-foreground/30" />
-              {formatDate(task.createdAt)}
-            </span>
-          </div>
+      <div className="flex-1 min-w-0 py-0.5">
+        <div className="flex items-start justify-between gap-3 mb-1.5">
+          <h3 className="text-sm font-medium text-foreground line-clamp-1 flex-1 pr-2">
+            {displayPromptTitle(task.prompt)}
+          </h3>
+          <span className="text-[10px] text-foreground/45 font-medium px-2 py-0.5 bg-card/30 border border-border/50 rounded-md whitespace-nowrap hidden sm:inline-block">
+            {badge.label}
+          </span>
         </div>
 
-        <div className="mt-3 flex items-center gap-3 w-full max-w-sm">
-          <div className="flex-1 h-1 bg-card/60 border border-border/40 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-sky-400 to-sky-300 transition-all duration-500 rounded-full"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-          <span className="text-[10px] text-sky-400 font-medium whitespace-nowrap select-none">
-            剩余 {remainingMinutes} 分钟
+        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/50">
+          <span className="px-2 py-0.5 bg-card/45 border border-border/60 rounded-md text-[10px] text-foreground/60 flex items-center gap-1 font-medium select-none">
+            {isVideo ? <Video className="w-3 h-3 text-sky-400" /> : <ImageIcon className="w-3 h-3 text-emerald-400" />}
+            {isVideo ? '视频' : '图像'}
+          </span>
+          <span className="text-[10px] text-foreground/40 flex items-center gap-1 font-light select-none">
+            <Calendar className="w-3 h-3 text-foreground/30" />
+            {formatDate(task.createdAt)}
           </span>
         </div>
       </div>

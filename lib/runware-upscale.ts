@@ -69,35 +69,65 @@ async function downloadPng(value: string) {
   return readResponseBuffer(response, 72 * 1024 * 1024);
 }
 
-async function upscale(png: Buffer, { key, taskUUID }: Job, factor: number) {
-  const task = {
-    taskType: 'upscale', taskUUID, model: 'runware:504@1',
-    inputs: { image: prefix + png.toString('base64') }, upscaleFactor: factor,
-    deliveryMethod: 'async', outputType: 'URL', outputFormat: 'PNG', ttl: 60, includeCost: true,
+// Keep the queues bounded by finishImage. Never hold an image buffer slot while polling.
+function imageQueue() {
+  const queue: Array<() => void> = [];
+  let active = 0;
+  return async function runLimited<T>(work: () => Promise<T>) {
+    if (active >= 2) await new Promise<void>(resolve => queue.push(resolve));
+    else active++;
+    try {
+      return await work();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else active--;
+    }
   };
-  const deadline = AbortSignal.timeout(200000);
+}
+
+const prepare = imageQueue();
+const submit = imageQueue();
+// A short-lived result must not wait behind uploads or FFmpeg.
+const download = imageQueue();
+const initialWindow = 200_000;
+const processingWindow = 8 * 60_000;
+
+async function upscale(png: Buffer, { key, taskUUID }: Job, factor: number) {
+  const started = Date.now();
+  let deadline = started + initialWindow;
   let lastError: ProviderError | undefined;
   let retryAfter = 0;
-  for (let poll = 0; poll <= 40 && !deadline.aborted; poll++) {
+  for (let poll = 0; Date.now() < deadline; poll++) {
     if (poll) {
-      await wait(Math.max(retryAfter, Math.min(5000, 1000 * 2 ** (poll - 1))), undefined, { signal: deadline })
-        .catch(() => { throw lastError ?? new Error('Media generation timed out'); });
+      const delay = Date.now() - started >= initialWindow ? 10_000 : Math.min(5000, 1000 * 2 ** (poll - 1));
+      await wait(Math.min(deadline - Date.now(), Math.max(retryAfter, delay)));
+      if (Date.now() >= deadline) break;
       retryAfter = 0;
     }
     const context = { kind: 'image' as const, stage: poll ? 'status' as const : 'submit' as const,
       provider: 'Runware', secrets: [key] };
     // Even a lost submission response must only lead to read-only queries for the same UUID.
-    const payload = poll ? { taskType: 'getResponse', taskUUID } : task;
-    let response: Response;
-    let raw: Buffer;
-    try {
-      response = await fetch('https://api.runware.ai/v1', {
+    const send = async () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('Media generation timed out');
+      const payload = poll ? { taskType: 'getResponse', taskUUID } : {
+        taskType: 'upscale', taskUUID, model: 'runware:504@1',
+        inputs: { image: prefix + png.toString('base64') }, upscaleFactor: factor,
+        deliveryMethod: 'async', outputType: 'URL', outputFormat: 'PNG', ttl: 60, includeCost: true,
+      };
+      const response = await fetch('https://api.runware.ai/v1', {
         method: 'POST', redirect: 'error', cache: 'no-store',
-        signal: AbortSignal.any([deadline, AbortSignal.timeout(poll ? 15000 : 45000)]),
+        signal: AbortSignal.timeout(Math.min(remaining, poll ? 15_000 : 45_000)),
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
         body: JSON.stringify([payload]),
       });
-      raw = await readResponseBuffer(response, 128 * 1024);
+      return { response, raw: await readResponseBuffer(response, 128 * 1024) };
+    };
+    let response: Response;
+    let raw: Buffer;
+    try {
+      ({ response, raw } = poll ? await send() : await submit(send));
     } catch (error) {
       lastError = providerException(context, error);
       continue;
@@ -130,7 +160,7 @@ async function upscale(png: Buffer, { key, taskUUID }: Job, factor: number) {
       const recoverPoll = poll && !terminal && (gateway || response.status === 429);
       if (recoverSubmit || recoverPoll) {
         lastError = error;
-        retryAfter = Math.min(200000, Math.max(0, Number(response.headers.get('retry-after')) || 0) * 1000);
+        retryAfter = Math.max(0, Number(response.headers.get('retry-after')) || 0) * 1000;
         continue;
       }
       throw error;
@@ -138,23 +168,26 @@ async function upscale(png: Buffer, { key, taskUUID }: Job, factor: number) {
     if (!item) throw new ProviderError(context, '未收到匹配的图片任务编号', response);
     lastError = undefined;
     // The initial acknowledgement can contain only taskType and taskUUID.
-    if (item.status === 'processing' || (!poll && !item.status && !item.imageURL)) continue;
+    if (item.status === 'processing') {
+      // Only an explicit acknowledgement of work extends the original deadline, once.
+      deadline = started + processingWindow;
+      continue;
+    }
+    if (!poll && !item.status && !item.imageURL) continue;
     if (typeof item.imageURL !== 'string') throw new Error('Invalid PNG result');
-    return downloadPng(item.imageURL);
+    const url = item.imageURL;
+    return download(() => downloadPng(url));
   }
-  throw lastError ?? new Error('Media generation timed out');
+  throw lastError ?? new Error('Runware processing timed out');
 }
 
-const queue: Array<() => void> = [];
-let active = 0;
+let outstanding = 0;
 
 export async function finishImage(url: string, job?: Job) {
-  if (active >= 2) {
-    if (queue.length >= 24) throw new Error('Image processing busy');
-    await new Promise<void>(resolve => queue.push(resolve));
-  } else active++;
+  if (outstanding >= 26) throw new Error('Image processing busy');
+  outstanding++;
   try {
-    const source = await preparePng(url, !!job);
+    const source = await prepare(() => preparePng(url, !!job));
     const size = pngSize(source);
     if (!size || (job && Math.max(size.width, size.height) !== 1024)) throw new Error('Invalid image output');
     if (!job) return prefix + source.toString('base64');
@@ -166,8 +199,6 @@ export async function finishImage(url: string, job?: Job) {
     }
     return prefix + result.toString('base64');
   } finally {
-    const next = queue.shift();
-    if (next) next();
-    else active--;
+    outstanding--;
   }
 }
