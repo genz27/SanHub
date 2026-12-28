@@ -1,4 +1,5 @@
 import type { GenerateResult } from '@/types';
+import { randomUUID } from 'node:crypto';
 import type { ImageGenerateRequest } from './image-generator-shared';
 import { resolveImageTarget, type ResolutionMap, type ResolvedImageTarget } from './image-target';
 import { normalizePixelSize } from './image-sizing';
@@ -12,6 +13,11 @@ export { resolveImageTarget };
 export type { ResolutionMap, ResolvedImageTarget };
 
 type Config = NonNullable<Awaited<ReturnType<typeof getImageModelWithChannel>>>;
+
+// Store the provider UUID with the original admission, before either billable call.
+export function upscaleIntent(config: Config, size?: string) {
+  return config.upscale?.tiers.some(tier => tier === size) ? { upscaleTaskUUID: randomUUID() } : {};
+}
 
 export function checkImageConfig(config: Config) {
   const { channel, model, effectiveApiKey, effectiveBaseUrl } = config;
@@ -31,7 +37,9 @@ export async function generateImage(request: ImageGenerateRequest, resolved?: Co
   const { tiers, nativeSize } = config.upscale;
   const tier = tiers.find(value => value === request.imageSize);
   if (request.imageSize && request.imageSize !== '1K' && !tier) throw new Error('Unavailable image size');
-  const job = tier ? { tier, key: await readUpscaleKey(config.channel.id, tier) } : undefined;
+  if (tier && !request.upscaleTaskUUID) throw new Error('Missing upscale task ID');
+  const job = tier && request.upscaleTaskUUID
+    ? { tier, taskUUID: request.upscaleTaskUUID, key: await readUpscaleKey(config.channel.id, tier) } : undefined;
   const result = await generateNativeImage({ ...request, imageSize: nativeSize }, config, baseUrl);
   const { finishImage } = await import('./runware-upscale');
   return { ...result, url: await finishImage(result.url, job) };

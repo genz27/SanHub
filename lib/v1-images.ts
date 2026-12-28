@@ -5,7 +5,7 @@ import { getImageModelWithChannel } from './db/image-catalog-runtime';
 import { getGenerationMedia } from './db/generation-lookup-reads';
 import { admitGeneration, validRequestId } from './db/generation-client-request';
 import { updateGeneration } from './db/generation-mutations';
-import { checkImageConfig, generateImage } from './image-generator';
+import { checkImageConfig, generateImage, upscaleIntent } from './image-generator';
 import { imageInputBytes, imageRequestOptions } from './image-request';
 import { boundedVideoBody, videoReferenceDigest } from './video-upload';
 import { MAX_REFERENCE_BYTES, validReference, type ReferenceImage } from './media-input';
@@ -120,7 +120,7 @@ export async function submitImage(request: NextRequest, edit: boolean) {
   }
   const params = {
     modelId: model.id, model: model.apiModel, clientRequestId, imageCount: images.length,
-    referenceDigest: videoReferenceDigest(images), ...options,
+    referenceDigest: videoReferenceDigest(images), ...options, ...upscaleIntent(config, options.imageSize),
   };
   try {
     const { generation, created } = await admitGeneration({
