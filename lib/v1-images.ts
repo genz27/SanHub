@@ -97,7 +97,7 @@ export async function submitImage(request: NextRequest, edit: boolean) {
   let options;
   try {
     options = imageRequestOptions(config.channel.type, model, {
-      size: body.size, aspectRatio: body.aspect_ratio ?? body.aspectRatio,
+      size: body.size, aspectRatio: body.aspectRatio, aspect_ratio: body.aspect_ratio,
       imageSize: body.image_size ?? body.imageSize, quality: body.quality,
     }, inputs.length, prompt);
   } catch (error) {

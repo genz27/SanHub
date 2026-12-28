@@ -110,6 +110,44 @@ test('every configured OpenAI model applies its own size, edit and quality contr
   }
 });
 
+test('OpenAI-compatible 2.6 alias forwards ratio presets without promising arbitrary pixels', async t => {
+  const generate = fixture(t);
+  const alias = 'gpt-image-2.6';
+  const entry = model(openai, alias);
+  assert.deepEqual(entry.aspectRatios, ['1:1', '4:3', '3:4', '16:9', '9:16']);
+  assert.equal(model(openai, latest).aspectRatios.length, 14);
+  assert.equal(entry.resolutions['16:9'], '1536x864');
+  assert.equal(entry.resolutions['9:16'], '864x1536');
+  for (const aspectRatio of entry.aspectRatios) {
+    const size = entry.resolutions[aspectRatio];
+    assert.equal(validImagePixels(openai, latest, size), true);
+    assert.equal(options(openai, alias, { size }).size, size);
+    const { body } = await generate(openai, alias, { aspectRatio });
+    assert.equal(body.model, alias);
+    assert.equal(body.size, size);
+  }
+  const edit = await generate(openai, alias, { aspectRatio: '9:16' }, [reference]);
+  assert.equal(edit.body.get('model'), alias);
+  assert.equal(edit.body.get('size'), '864x1536');
+  assert.equal((await generate(openai, alias, { size: 'auto' })).body.size, 'auto');
+  assert.equal((await generate(openai, alias, { aspect_ratio: 'auto' })).body.size, 'auto');
+  assert.equal((await generate(openai, alias, { aspectRatio: 'auto' })).body.size, 'auto');
+  assert.throws(() => options(openai, alias, { aspectRatio: '3:2', aspect_ratio: '1:1' }), /Conflicting/);
+  assert.throws(() => options(openai, alias, { aspectRatio: 'auto', size: '1536x1024' }), /Conflicting/);
+  for (const ratio of ['3:2', '2:3', '4:5', '5:4', '21:9', '2:1', '1:2', '3:1', '1:3']) {
+    const pixels = model(openai, latest).resolutions[ratio];
+    for (const input of [{ aspectRatio: ratio }, { aspect_ratio: ratio }, { size: ratio }, { size: pixels }]) {
+      assert.throws(() => options(openai, alias, input), /Unsupported image/);
+    }
+  }
+  assert.equal(imagePixelLimits(openai, alias), undefined);
+  assert.throws(() => options(openai, alias, { size: '1672x941' }), /dimensions/);
+  assert.throws(() => options(openai, alias, { aspectRatio: '4:1' }), /aspect ratio/);
+  assert.throws(() => options(openai, alias, { quality: 'max' }), /quality/);
+  assert.deepEqual(model(openai, alias + '-custom').aspectRatios, ['1:1', '3:2', '2:3']);
+  assert.equal(providers[openai].image.includes(alias), false);
+});
+
 test('Google Developer and Cloud expose the documented ratio/tier combinations for each model', async t => {
   const generate = fixture(t);
   for (const type of ['gemini', 'vertex']) {
@@ -237,6 +275,57 @@ test('legacy catalog reads refresh model limits while preserving account overrid
   assert.equal(full.aspectRatios.length, 14);
   assert.equal(safe.imageSizes.includes('8K'), true);
   assert.deepEqual(safe.resolutions, full.resolutions);
+});
+
+test('an existing three-ratio alias expands on both catalog reads without changing its ID or price', async () => {
+  const { createImageChannel, createImageModel } = require('../lib/db/image-channels');
+  const { getSafeImageModels } = require('../lib/db/image-catalog');
+  const { getImageModelWithChannel } = require('../lib/db/image-catalog-runtime');
+  const channel = await createImageChannel({ name: 'compat', type: openai, baseUrl: api, apiKey: 'fixture', enabled: true });
+  const alias = 'gpt-image-2.6';
+  const saved = await createImageModel({
+    ...imageDefaults(openai, alias), name: alias, apiModel: alias, channelId: channel.id, enabled: true,
+    aspectRatios: ['1:1', '3:2', '2:3'], defaultAspectRatio: '3:2', resolutions: {}, costPerGeneration: 10,
+  });
+  const safe = (await getSafeImageModels(true)).find(item => item.id === saved.id);
+  const { model: full } = await getImageModelWithChannel(saved.id);
+  for (const item of [safe, full]) {
+    assert.equal(item.apiModel, alias);
+    assert.equal(item.costPerGeneration, 10);
+    assert.equal(item.defaultAspectRatio, '1:1');
+    assert.deepEqual(item.aspectRatios, ['1:1', '4:3', '3:4', '16:9', '9:16']);
+    assert.equal(item.resolutions['16:9'], '1536x864');
+    assert.equal(item.resolutions['9:16'], '864x1536');
+  }
+});
+
+test('web and V1 reject remapped 2.6 ratios before reserving credits or calling the provider', async t => {
+  const { NextRequest } = require('next/server');
+  const { POST } = require('../app/api/generate/image/route');
+  const { submitImage } = require('../lib/v1-images');
+  const alias = 'gpt-image-2.6';
+  const token = randomUUID();
+  process.env.V1_API_KEY = token;
+  t.after(() => { delete process.env.V1_API_KEY; });
+  t.mock.method(require('next-auth/next'), 'getServerSession', async () => ({ user: { id: 'test' } }));
+  t.mock.method(require('../lib/v1-media'), 'serviceModels', async () => [{ kind: 'image', id: alias }]);
+  t.mock.method(require('../lib/db/image-catalog-runtime'), 'getImageModelWithChannel', async () => ({
+    channel: { type: openai, enabled: true }, model: model(openai, alias), effectiveBaseUrl: api, effectiveApiKey: 'test',
+  }));
+  const admit = t.mock.method(require('../lib/db/generation-client-request'), 'admitGeneration', async () => assert.fail());
+  const send = t.mock.method(global, 'fetch', async () => assert.fail());
+  for (const fields of [{ aspectRatio: '3:2' }, { aspect_ratio: '2:3' }, { size: '1536x512' }, { size: '21:9' }]) {
+    const request = path => new NextRequest(api + path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: alias, modelId: alias, prompt: 'test', ...fields }),
+    });
+    for (const response of [await POST(request('/generate/image')), await submitImage(request('/v1/images/generations'), false)]) {
+      assert.equal(response.status, 400);
+      assert.match(await response.text(), /Unsupported image/);
+    }
+  }
+  assert.equal(admit.mock.callCount(), 0);
+  assert.equal(send.mock.callCount(), 0);
 });
 
 test('V1 rejects invalid options before admission and replays a private object without exposing its URL', async t => {

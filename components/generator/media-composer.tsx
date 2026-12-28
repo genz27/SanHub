@@ -9,7 +9,7 @@ import { buildReusableImageReferenceFromId } from '@/lib/generation-reference';
 import { resolveImageTarget, type ResolutionMap } from '@/lib/image-target';
 import {
   imageInputMaxBytes, imagePixelLimits, imageQualities, imageReferenceLimit,
-  imageReferenceMaxBytes, imageVideoLimits, validImagePixels,
+  imageReferenceMaxBytes, imageVideoLimits, usesApproximateImageSize, validImagePixels,
 } from '@/lib/image-capabilities';
 import { providers, type MediaKind } from '@/lib/media-providers';
 import {
@@ -525,6 +525,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
             onChange={setResolution} options={output.resolutions.map(value => ({ value, label: value === '4k' ? '4K' : value }))} />}
           {h3 && actualRatio === 'adaptive' && <span className="text-xs text-muted-foreground">短边 {resolution === '2K' ? 1440 : 768}px</span>}
           {(dimensions || output?.resolutions.length === 1) && <span className="rounded-md border px-2 py-1 font-mono text-[11px] text-muted-foreground">
+            {!video && usesApproximateImageSize(provider, model) && '请求尺寸 '}
             {dimensions?.replace('x', '×') || resolution}
           </span>}
           {cost != null && <span className="whitespace-nowrap text-xs text-muted-foreground">{cost} 积分</span>}

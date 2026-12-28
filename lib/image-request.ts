@@ -1,13 +1,14 @@
 import type { ImageModel } from '@/types';
 import {
-  imageInputMaxBytes, imagePixelLimits, imageQualities, imageReferenceLimit, imageReferenceMaxBytes, validImagePixels,
+  imageInputMaxBytes, imagePixelLimits, imageQualities, imageReferenceLimit, imageReferenceMaxBytes,
+  usesApproximateImageSize, validImagePixels,
 } from './image-capabilities';
 import { aspectRatioOfSize, normalizeAspectRatio, normalizePixelSize } from './image-sizing';
 import { resolveImageTarget } from './image-target';
 import { imageBytes } from './native-api';
 import type { ReferenceImage } from './media-input';
 
-type Options = { size?: unknown; imageSize?: unknown; aspectRatio?: unknown; quality?: unknown };
+type Options = { size?: unknown; imageSize?: unknown; aspectRatio?: unknown; aspect_ratio?: unknown; quality?: unknown };
 
 function option(value: unknown) {
   if (value == null || value === '') return;
@@ -45,8 +46,16 @@ export function imageRequestOptions(type: string, model: ImageModel, body: Optio
   const quality = option(body.quality);
   if (quality && !imageQualities(type, id).includes(quality)) throw new Error('Unsupported image quality');
   const rawSize = option(body.size);
-  const rawRatio = option(body.aspectRatio);
+  const alias = usesApproximateImageSize(type, id);
+  const rawRatio = option(body.aspect_ratio) ?? option(body.aspectRatio);
+  const alternate = alias ? option(body.aspectRatio) : undefined;
   const rawTier = option(body.imageSize);
+  if (alternate && normalizeAspectRatio(alternate) !== normalizeAspectRatio(rawRatio)) {
+    throw new Error('Conflicting image aspect ratios');
+  }
+  if (alias && rawRatio === 'auto' && !rawTier && (!rawSize || rawSize === 'auto')) {
+    return { size: 'auto', quality, aspectRatio: undefined, imageSize: undefined };
+  }
   const size = rawSize === 'auto' && type !== 'xai' ? rawSize : normalizePixelSize(rawSize);
   const sizeRatio = !size ? normalizeAspectRatio(rawSize) : undefined;
   const ratio = normalizeAspectRatio(rawRatio);

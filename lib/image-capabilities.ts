@@ -92,6 +92,17 @@ export function checkImageProvider(type: string, model: string, base: string) {
   }
 }
 
+// The gateway accepts more ratios but silently changes them. These five requests
+// preserved the aspect ratio within one pixel of rounding in the returned files.
+const gpt26AliasPixels = {
+  '1:1': pixelPresets['1:1'], '4:3': pixelPresets['4:3'], '3:4': pixelPresets['3:4'],
+  '16:9': pixelPresets['16:9'], '9:16': pixelPresets['9:16'],
+};
+
+export function usesApproximateImageSize(type: string, model: string) {
+  return type === 'openai-compatible' && model === 'gpt-image-2.6';
+}
+
 export function imagePixelLimits(type: string, model: string): PixelLimits | undefined {
   if (type === 'openai-compatible' && (gptLatest.test(model) || gptSecond.test(model))) {
     return { minPixels: 655360, maxPixels: 8294400, maxRatio: 3, multiple: 16, maxEdge: 3840 };
@@ -185,7 +196,8 @@ function imageOptions(type: string, model: string) {
     resolutions = { ...pixelPresets, '4:1': '2048x512', '1:4': '512x2048' };
     aspectRatios = Object.keys(resolutions);
   } else if (type === 'openai-compatible' && model.startsWith('gpt-image-')) {
-    resolutions = imagePixelLimits(type, model) ? pixelPresets : standardPixels;
+    resolutions = usesApproximateImageSize(type, model) ? gpt26AliasPixels
+      : imagePixelLimits(type, model) ? pixelPresets : standardPixels;
     aspectRatios = Object.keys(resolutions);
   } else {
     return;
