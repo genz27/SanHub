@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Copy,
+  Download,
   ExternalLink,
   Loader2,
   Pencil,
@@ -13,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import type { Generation } from '@/types';
+import { downloadAsset } from '@/lib/download';
+import { stableMediaPath } from '@/lib/generation-reference';
 import { formatDate } from '@/lib/utils';
 import { toast } from '@/components/ui/toaster';
 import { DetailImage } from '@/components/ui/media-preview';
@@ -53,6 +56,15 @@ function isVideoGeneration(gen: Generation) {
   return gen.type.includes('video');
 }
 
+async function copyText(text: string, title: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast({ title });
+  } catch {
+    toast({ title: '复制失败，请手动复制', variant: 'destructive' });
+  }
+}
+
 export function ResultGalleryLightbox({
   selected,
   selectedFailedTask,
@@ -87,6 +99,8 @@ export function ResultGalleryLightbox({
   }, []);
   if ((!selected && !selectedFailedTask) || typeof document === 'undefined') return null;
   const reuse = selected && onReuseGeneration ? referenceAction(selected) : null;
+  const stableUrl = selected?.resultUrl ? new URL(stableMediaPath(selected.id), window.location.origin).href : '';
+  const permalink = selected?.params.permalink;
 
   return createPortal(
     <>
@@ -175,13 +189,25 @@ export function ResultGalleryLightbox({
                       <reuse.Icon aria-hidden className="h-4 w-4" />{reuse.label}
                     </button>
                   )}
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
+                      disabled={!selected.resultUrl}
                       onClick={() => openAssetInNewTab(selected.resultUrl)}
-                      className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-foreground text-sm font-medium text-background transition-opacity hover:opacity-90"
+                      className="inline-flex h-10 min-w-16 flex-1 items-center justify-center gap-2 rounded-xl bg-foreground text-sm font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
                       <ExternalLink className="h-4 w-4" />
                       打开
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selected.resultUrl}
+                      onClick={() => void downloadAsset(selected.resultUrl,
+                        'sanhub-' + selected.id + (isVideoGeneration(selected) ? '.mp4' : '.png'), selected.params.downloadUrl)
+                        .catch(() => toast({ title: '下载失败，请稍后重试', variant: 'destructive' }))}
+                      className="inline-flex h-10 min-w-16 flex-1 items-center justify-center gap-2 rounded-xl border text-sm hover:bg-white/10 disabled:opacity-50"
+                    >
+                      <Download className="h-4 w-4" />
+                      下载
                     </button>
                     {onRemoveGeneration && (
                       <button
@@ -216,19 +242,16 @@ export function ResultGalleryLightbox({
 
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-foreground/40">
-                    资源地址
+                    站内地址（需登录）
                   </p>
                   <div className="rounded-xl border border-border/70 bg-card/40 p-3">
                     <div className="flex items-start gap-2">
                       <p className="min-w-0 flex-1 break-all text-xs leading-5 text-foreground/70">
-                        {selected.resultUrl || '-'}
+                        {stableUrl || '-'}
                       </p>
-                      {selected.resultUrl && (
+                      {stableUrl && (
                         <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(selected.resultUrl);
-                            toast({ title: '已复制 URL' });
-                          }}
+                          onClick={() => void copyText(stableUrl, '已复制站内地址')}
                           className="shrink-0 rounded-lg p-1.5 text-foreground/40 transition-colors hover:bg-card/70 hover:text-foreground"
                           title="复制 URL"
                         >
@@ -239,7 +262,7 @@ export function ResultGalleryLightbox({
                   </div>
                 </div>
 
-                {typeof selected.params?.permalink === 'string' && selected.params.permalink && (
+                {typeof permalink === 'string' && /^https:\/\//i.test(permalink) && !/[?&]X-Amz-Signature=/i.test(permalink) && (
                   <div className="space-y-1">
                     <p className="text-xs font-medium text-foreground/40">
                       详情链接
@@ -247,26 +270,23 @@ export function ResultGalleryLightbox({
                     <div className="rounded-xl border border-border/70 bg-card/40 p-3">
                       <div className="flex items-start gap-2">
                         <a
-                          href={selected.params.permalink}
+                          href={permalink}
                           target="_blank"
                           rel="noreferrer"
                           className="min-w-0 flex-1 break-all text-xs leading-5 text-foreground/70 underline underline-offset-2 transition-colors hover:text-foreground"
                         >
-                          {selected.params.permalink}
+                          {permalink}
                         </a>
                         <div className="flex shrink-0 items-center gap-1">
                           <button
-                            onClick={() => {
-                              navigator.clipboard.writeText(selected.params.permalink as string);
-                              toast({ title: '已复制 Permalink' });
-                            }}
+                            onClick={() => void copyText(permalink, '已复制 Permalink')}
                             className="rounded-lg p-1.5 text-foreground/40 transition-colors hover:bg-card/70 hover:text-foreground"
                             title="复制 Permalink"
                           >
                             <Copy className="w-4 h-4" />
                           </button>
                           <a
-                            href={selected.params.permalink}
+                            href={permalink}
                             target="_blank"
                             rel="noreferrer"
                             className="rounded-lg p-1.5 text-foreground/40 transition-colors hover:bg-card/70 hover:text-foreground"
@@ -291,10 +311,7 @@ export function ResultGalleryLightbox({
                           {selected.params.revised_prompt}
                         </p>
                         <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(selected.params.revised_prompt as string);
-                            toast({ title: '已复制改写提示词' });
-                          }}
+                          onClick={() => void copyText(selected.params.revised_prompt as string, '已复制改写提示词')}
                           className="shrink-0 rounded-lg p-1.5 text-foreground/40 transition-colors hover:bg-card/70 hover:text-foreground"
                           title="复制改写提示词"
                         >

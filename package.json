@@ -7,12 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:media": "node --test scripts/verify-native-media.cjs scripts/verify-official-images.cjs scripts/verify-video-inputs.cjs scripts/verify-storage.cjs scripts/verify-r2-edge.cjs scripts/verify-r2-preview.cjs scripts/verify-r2-worker.cjs scripts/verify-postgres-generations.cjs scripts/verify-postgres-migration.cjs scripts/verify-postgres.cjs",
+    "test:media": "node --test scripts/verify-native-media.cjs scripts/verify-official-images.cjs scripts/verify-video-inputs.cjs scripts/verify-storage.cjs scripts/verify-r2-direct.cjs scripts/verify-media-links.cjs scripts/verify-link-refresh.cjs scripts/verify-direct-studio.cjs scripts/verify-r2-edge.cjs scripts/verify-r2-preview.cjs scripts/verify-r2-worker.cjs scripts/verify-postgres-generations.cjs scripts/verify-postgres-migration.cjs scripts/verify-postgres.cjs",
     "type-check": "tsc --noEmit",
     "lint:fix": "next lint --fix"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.879.0",
+    "@aws-sdk/s3-request-presigner": "3.1014.0",
+    "@aws-sdk/util-format-url": "3.972.8",
     "@radix-ui/react-avatar": "^1.1.1",
     "@radix-ui/react-dialog": "^1.1.2",
     "@radix-ui/react-dropdown-menu": "^2.1.2",
@@ -21,6 +23,7 @@
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-tabs": "^1.1.1",
     "@radix-ui/react-toast": "^1.2.2",
+    "@smithy/util-uri-escape": "4.2.2",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^12.5.0",
     "browser-image-compression": "^2.0.2",

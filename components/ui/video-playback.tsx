@@ -63,11 +63,13 @@ type VideoProps = {
   onError?: () => void;
 } & ({ mode: 'preview'; playing: boolean; onStop: () => void } | { mode: 'detail' });
 
-export function GalleryVideo(props: VideoProps) {
-  const { src, label, className, onRatio, onError } = props;
-  const preview = props.mode === 'preview';
-  const playing = preview && props.playing;
-  const stop = preview ? props.onStop : undefined;
+// A new signature for the same object must not remount an active decoder.
+export function videoResourceKey(src: string) {
+  return /[?&]X-Amz-Signature=/i.test(src) ? src.split('?')[0] : src;
+}
+
+export function useVideoSource(src: string, muted: boolean) {
+  const [source, setSource] = useState({ url: src, position: 0, resume: false });
   const current = useRef<HTMLVideoElement | null>(null);
   const attach = useCallback((video: HTMLVideoElement | null) => {
     const previous = current.current;
@@ -77,9 +79,35 @@ export function GalleryVideo(props: VideoProps) {
       previous.removeAttribute('src');
       previous.load();
     }
-    if (video && preview) silence(video);
+    if (video && muted) silence(video);
     current.current = video;
-  }, [preview]);
+  }, [muted]);
+
+  const renew = useCallback((video: HTMLVideoElement) => {
+    if (src === source.url || current.current !== video) return false;
+    setSource({ url: src, position: video.ended ? 0 : video.currentTime, resume: !video.paused && !video.ended });
+    return true;
+  }, [src, source.url]);
+
+  useEffect(() => {
+    const video = current.current;
+    if (video && (video.paused || video.ended || video.error)) renew(video);
+  }, [renew]);
+
+  return { current, attach, source, renew };
+}
+
+export function GalleryVideo(props: VideoProps) {
+  if (!props.src) return null;
+  return <VideoPlayer key={videoResourceKey(props.src)} {...props} />;
+}
+
+function VideoPlayer(props: VideoProps) {
+  const { src, label, className, onRatio, onError } = props;
+  const preview = props.mode === 'preview';
+  const playing = preview && props.playing;
+  const stop = preview ? props.onStop : undefined;
+  const { current, attach, source, renew } = useVideoSource(src, preview);
 
   useEffect(() => {
     const video = current.current;
@@ -102,16 +130,20 @@ export function GalleryVideo(props: VideoProps) {
       active = false;
       video.pause();
     };
-  }, [preview, playing, src, stop]);
+  }, [current, preview, playing, source.url, stop]);
 
   return (
-    <video key={src} ref={attach} src={src} className={className} aria-label={label}
+    <video ref={attach} src={source.url} className={className} aria-label={label}
       controls={!preview} muted={preview} playsInline poster={props.poster}
-      preload={props.poster ? 'none' : 'metadata'}
+      preload={props.poster && !source.position && !source.resume ? 'none' : 'metadata'}
       disablePictureInPicture={preview}
       onVolumeChange={preview ? e => silence(e.currentTarget) : undefined}
-      onEnded={stop} onError={onError}
+      onPause={event => { if (event.currentTarget.paused) renew(event.currentTarget); }}
+      onEnded={event => { renew(event.currentTarget); stop?.(); }}
+      onError={event => { if (!renew(event.currentTarget)) onError?.(); }}
       onLoadedMetadata={({ currentTarget }) => {
+        if (source.position > 0) currentTarget.currentTime = source.position;
+        if (source.resume && !preview && !document.hidden) void currentTarget.play().catch(() => {});
         if (currentTarget.videoHeight) onRatio?.(currentTarget.videoWidth / currentTarget.videoHeight);
       }} />
   );

@@ -1,7 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, History, Loader2, Trash2 } from 'lucide-react';
+import { useSession } from 'next-auth/react';
+import { Download, Eye, History, Loader2, Trash2 } from 'lucide-react';
+import { useMediaLinks } from '@/lib/use-media-links';
+import { downloadAsset } from '@/lib/download';
+import type { GenerationParams } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { generationTypeLabel } from '@/lib/generation-type-label';
 import { toast } from '@/components/ui/toaster';
@@ -32,17 +36,7 @@ interface GenerationRecord {
   userEmail: string;
   userName: string;
   type: string;
-  params?: {
-    model?: string;
-    modelId?: string;
-    modelName?: string;
-    kind?: 'region-edit' | 'extract-prompt';
-    sourceGenerationId?: string;
-    referenceImages?: string[];
-    imageCount?: number;
-    videoCount?: number;
-    sourceVideoGenerationId?: string;
-  };
+  params?: GenerationParams;
   prompt: string;
   resultUrl: string;
   cost: number;
@@ -96,7 +90,13 @@ function statusLabel(status: string): string {
 }
 
 export default function GenerationsPage() {
-  const [records, setRecords] = useState<GenerationRecord[]>([]);
+  const { data } = useSession();
+  return <GenerationRecords key={data?.user.id} />;
+}
+
+function GenerationRecords() {
+  const [rows, setRecords] = useState<GenerationRecord[]>([]);
+  const { items: records } = useMediaLinks(rows);
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [page, setPage] = useState(1);
@@ -106,7 +106,8 @@ export default function GenerationsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [selected, setSelected] = useState<GenerationRecord | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = records.find(item => item.id === selectedId);
 
   const latest = useListRequest();
   const loadRecords = useCallback(async (nextPage = 1) => {
@@ -165,13 +166,14 @@ export default function GenerationsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: pendingDeleteId }),
       });
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success === true) {
         toast({ title: '记录已删除' });
-        if (selected?.id === pendingDeleteId) setSelected(null);
+        if (selectedId === pendingDeleteId) setSelectedId(null);
+        setRecords(current => current.filter(item => item.id !== pendingDeleteId));
         const nextPage = records.length === 1 && page > 1 ? page - 1 : page;
         void loadRecords(nextPage);
       } else {
-        const data = await res.json().catch(() => ({}));
         toast({ title: '删除失败', description: data.error || '无法删除记录', variant: 'destructive' });
       }
     } catch (err) {
@@ -232,7 +234,7 @@ export default function GenerationsPage() {
                 <tr
                   key={record.id}
                   className="cursor-pointer hover:bg-accent/50"
-                  onClick={() => setSelected(record)}
+                  onClick={() => setSelectedId(record.id)}
                 >
                   <AdminTd>
                     <span className="whitespace-nowrap text-muted-foreground">
@@ -305,8 +307,8 @@ export default function GenerationsPage() {
       )}
 
       <Modal
-        open={selected !== null}
-        onClose={() => setSelected(null)}
+        open={!!selected}
+        onClose={() => setSelectedId(null)}
         title="生成详情"
         size="lg"
       >
@@ -348,21 +350,25 @@ export default function GenerationsPage() {
             </div>
             <div className="text-xs text-muted-foreground">
               参考图 {selected.params?.imageCount || 0} 张 · 参考视频 {selected.params?.videoCount || 0} 段
-              {selected.params?.sourceVideoGenerationId && (
-                <a className="ml-2 underline" href={'/api/media/' + encodeURIComponent(selected.params.sourceVideoGenerationId)}
-                  target="_blank" rel="noreferrer">查看来源视频</a>
-              )}
             </div>
             <GenerationReferenceImages generation={selected} />
-            <div className="flex gap-2">
-              {selected.resultUrl && (
+            <div className="flex flex-wrap gap-2">
+              {selected.resultUrl && <>
                 <AdminGhostButton
                   onClick={() => window.open(selected.resultUrl, '_blank', 'noopener,noreferrer')}
                 >
                   <Eye className="h-3.5 w-3.5" />
                   打开结果
                 </AdminGhostButton>
-              )}
+                <AdminGhostButton onClick={() => {
+                  const extension = selected.type.includes('video') ? 'mp4' : 'png';
+                  void downloadAsset(selected.resultUrl, `sanhub-${selected.id}.${extension}`, selected.params?.downloadUrl)
+                    .catch(() => toast({ title: '下载失败', variant: 'destructive' }));
+                }}>
+                  <Download className="h-3.5 w-3.5" />
+                  下载
+                </AdminGhostButton>
+              </>}
               <AdminGhostButton
                 danger
                 onClick={() => {

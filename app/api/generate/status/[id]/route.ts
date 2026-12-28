@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getGenerationStatus } from '@/lib/db/generation-lookup-reads';
+import { withMediaLinks } from '@/lib/media-links';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +32,7 @@ export async function GET(
     const isCompleted = generation.status === 'completed';
     const isFailed = generation.status === 'failed' || generation.status === 'cancelled';
 
-    const url = generation.resultUrl;
+    const [response] = await withMediaLinks([generation], session.user.id);
 
     return NextResponse.json({
       success: true,
@@ -39,10 +40,10 @@ export async function GET(
         id: generation.id,
         status: generation.status,
         type: generation.type,
-        params: generation.params || {},
+        params: response.params || {},
         ...(isCompleted
           ? {
-              url,
+              url: response.resultUrl,
               cost: generation.cost,
               createdAt: generation.createdAt,
               updatedAt: generation.updatedAt,
@@ -54,7 +55,7 @@ export async function GET(
                 progress: generation.params?.progress ?? 0,
               }),
       },
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
   } catch (error) {
     console.error('[API] Get generation status error:', error);
     return NextResponse.json(

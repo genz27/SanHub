@@ -7,6 +7,7 @@ import { getPendingGenerations, getUserGenerations } from '@/lib/db/generation-l
 import { buildTaskFromGeneration } from '@/lib/generation-state';
 import { imageVideoLimits } from '@/lib/image-capabilities';
 import { MediaStudio } from '@/components/generator/media-studio';
+import { withMediaLinks } from '@/lib/media-links';
 
 async function initialFeed(userId: string) {
   const [recent, pending] = await Promise.all([
@@ -15,7 +16,7 @@ async function initialFeed(userId: string) {
   ]);
   const completed = recent.filter(g => g.status === 'completed');
   const tasks = [...pending, ...recent.filter(g => g.status === 'failed')].map(buildTaskFromGeneration);
-  return { completed, tasks };
+  return { viewerId: userId, completed: await withMediaLinks(completed, userId), tasks };
 }
 
 export default async function CreatePage() {

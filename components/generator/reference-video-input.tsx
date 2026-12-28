@@ -5,6 +5,7 @@ import { Film, Plus, Scissors, X } from 'lucide-react';
 import { formatUploadLimit, videoSizeError, type VideoLimits } from '@/lib/video-references';
 import { canTrimVideo, clipSeconds, PREVIEW_TOLERANCE_MS, type VideoTrim } from '@/lib/video-trim';
 import { toast } from '@/components/ui/toaster';
+import { videoResourceKey } from '@/components/ui/video-playback';
 import { VideoTrimDialog } from './video-trim-dialog';
 
 export type Clip = { file: File; preview: string; seconds: number; trim?: VideoTrim };
@@ -54,15 +55,17 @@ async function loadClip(file: File, limits: VideoLimits, signal: AbortSignal): P
 }
 
 type Segment = {
-  index: number; src: string; seconds: number; trim?: VideoTrim;
+  index: number; key: string; src: string; seconds: number; trim?: VideoTrim;
 };
 
 const durationMs = (clip: Segment) => Math.round(clipSeconds(clip) * 1000);
 const longest = (items: Segment[]) => items.reduce<Segment | undefined>((best, item) =>
   !best || durationMs(item) > durationMs(best) ? item : best, undefined);
 
-export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, sourceId, source, onMetadata, onClearSource, onTrim, disabled = false }: {
+export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, sourceId, sourceUrl, source,
+  onMetadata, onClearSource, onTrim, disabled = false }: {
   sourceId: string | null; onMetadata: (value: ClipMetadata) => void; onClearSource: () => void;
+  sourceUrl?: string;
   source?: ClipMetadata; onTrim: (index: number, trim: VideoTrim | undefined) => void; disabled?: boolean;
   clips: Clip[]; limits: VideoLimits; onAdd: (items: Clip[]) => boolean;
   onRemove: (index: number) => void; onBusy: (value: boolean) => void;
@@ -80,18 +83,18 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, so
   const adjustable = canTrimVideo(limits) && limits.videos > 0;
   const totalMs = limits.maxTotalSeconds * 1000;
   const minMs = limits.minSeconds * 1000;
-  const segments: Segment[] = clips.map((clip, index) => ({ ...clip, index, src: clip.preview }));
-  if (sourceId) {
+  const segments: Segment[] = clips.map((clip, index) => ({ ...clip, index, key: clip.preview, src: clip.preview }));
+  if (sourceId && sourceUrl) {
     const known = source?.id === sourceId && Number.isFinite(source.seconds) ? source : undefined;
-    segments.unshift({ index: -1, src: '/api/media/' + encodeURIComponent(sourceId),
+    segments.unshift({ index: -1, key: sourceId + ':' + videoResourceKey(sourceUrl), src: sourceUrl,
       seconds: known?.seconds ?? 0, trim: known?.trim });
   }
   const ready = adjustable ? segments.filter(item => item.seconds * 1000 >= minMs - PREVIEW_TOLERANCE_MS) : [];
-  const active = ready.find(item => item.src === editing);
+  const active = ready.find(item => item.key === editing);
   const usedMs = ready.reduce((sum, item) => sum + durationMs(item), 0);
   const tolerance = ready.some(item => !item.trim) ? PREVIEW_TOLERANCE_MS : 0;
-  const suggested = usedMs > totalMs + tolerance ? longest(ready)?.src : undefined;
-  const signature = JSON.stringify([totalMs, ready.map(item => item.src)]);
+  const suggested = usedMs > totalMs + tolerance ? longest(ready)?.key : undefined;
+  const signature = JSON.stringify([totalMs, ready.map(item => item.key)]);
   const uploadHint = adjustable
     ? count && ready.length === count ? '剩余 ' + Math.max(0, totalMs - usedMs) / 1000 + ' 秒' : '长视频可选段'
     : limits.maxSeconds >= 60 ? 'MP4 / MOV'
@@ -113,7 +116,7 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, so
   useEffect(() => {
     if (reported.current?.id !== sourceId) reported.current = undefined;
     if (sourceVideo.current) readSource(sourceVideo.current);
-  }, [sourceId, readSource]);
+  }, [sourceId, sourceUrl, readSource]);
 
   // Prompt once for each set of originals. Cancelling must not reopen the same dialog.
   useEffect(() => {
@@ -176,18 +179,20 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, so
       <input type="file" className="hidden" ref={input} disabled={disabled} multiple={limits.videos > 1}
         accept={limits.mov ? 'video/mp4,video/quicktime' : 'video/mp4'}
         onChange={e => { void receive(Array.from(e.target.files || [])); e.target.value = ''; }} />
-      {segments.map((item, order) => (
-        <div className="relative" key={item.src}>
+      {sourceId && !sourceUrl && <button type="button" className="h-[68px] w-[84px] rounded-lg border text-xs"
+        onClick={onClearSource}>移除来源视频</button>}
+      {segments.map(item => (
+        <div className="relative" key={item.key}>
           <video className="h-[68px] w-[84px] rounded-lg border object-cover" muted playsInline preload="metadata"
             ref={item.index < 0 ? sourceVideo : undefined} data-source-id={item.index < 0 ? sourceId : undefined}
             src={item.src + (item.trim ? '#t=' + item.trim.startMs / 1000 : item.index < 0 ? '#t=0.08' : '')}
             onLoadedMetadata={item.index < 0 ? event => readSource(event.currentTarget) : undefined}
             onError={item.index < 0 ? event => readSource(event.currentTarget) : undefined} />
           <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px] text-white">
-            {label(order)}{item.seconds > 0 && !limits.fps && !item.trim && ' · ' + clipSeconds(item).toFixed(1) + 's'}
+            {label(item.index + offset)}{item.seconds > 0 && !limits.fps && !item.trim && ' · ' + clipSeconds(item).toFixed(1) + 's'}
           </span>
-          {ready.includes(item) && <button type="button" ref={active === item ? trigger : undefined} onClick={() => setEditing(item.src)}
-            aria-label={label(order) + ' 选段'} aria-haspopup="dialog"
+          {ready.includes(item) && <button type="button" ref={active === item ? trigger : undefined} onClick={() => setEditing(item.key)}
+            aria-label={label(item.index + offset) + ' 选段'} aria-haspopup="dialog"
             className="absolute inset-0 rounded-lg focus-visible:ring-2 focus-visible:ring-foreground">
             <span className="absolute left-1 top-1 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-1 text-[10px] text-white">
               <Scissors size={11} />{item.trim ? clipSeconds(item).toFixed(1) + 's' : '选段'}
@@ -206,13 +211,13 @@ export function ReferenceVideoInput({ clips, limits, onAdd, onRemove, onBusy, so
           <span className="text-[9px]">{uploadHint}</span>
         </button>
       )}
-      {active && <VideoTrimDialog key={active.src + ':' + maxMs} src={active.src} label={label(active.index + offset)}
+      {active && <VideoTrimDialog key={active.key + ':' + maxMs} src={active.src} label={label(active.index + offset)}
         seconds={active.seconds} trim={active.trim} minMs={minMs} maxMs={maxMs} totalMs={totalMs} otherMs={otherMs}
         onCancel={close} onConfirm={trim => {
           onTrim(active.index, trim);
           const afterMs = otherMs + (trim?.durationMs ?? Math.round(active.seconds * 1000));
           const next = longest(others);
-          if (next && afterMs > totalMs + PREVIEW_TOLERANCE_MS) setEditing(next.src);
+          if (next && afterMs > totalMs + PREVIEW_TOLERANCE_MS) setEditing(next.key);
           else close();
         }} />}
     </div>

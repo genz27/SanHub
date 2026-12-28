@@ -7,6 +7,7 @@ import { Composer, type Choice } from './media-composer';
 import { useClearFailedTasks } from './use-clear-failed-tasks';
 import { deleteGenerationRecord } from '@/lib/generation-delete';
 import { fetchGenerationFeed } from '@/lib/generation-feed';
+import { useMediaLinks } from '@/lib/use-media-links';
 import { buildTaskFromGeneration, type PendingGenerationTask } from '@/lib/generation-state';
 import type { MediaKind } from '@/lib/media-providers';
 import { toast } from '@/components/ui/toaster';
@@ -16,9 +17,17 @@ import { useActiveMedia } from './use-active-media';
 
 const Gallery = memo(ResultGallery);
 
-type InitialFeed = { completed: Generation[]; tasks: PendingGenerationTask[] };
+type InitialFeed = { viewerId: string; completed: Generation[]; tasks: PendingGenerationTask[] };
+type StudioProps = { models: Choice[]; initial?: InitialFeed };
 
-export function MediaStudio({ models, initial }: { models: Choice[]; initial?: InitialFeed }) {
+export function MediaStudio({ models, initial }: StudioProps) {
+  const { data } = useSession();
+  const viewer = data?.user.id;
+  if (!viewer) return null;
+  return <ViewerStudio key={viewer} models={models} initial={initial?.viewerId === viewer ? initial : undefined} />;
+}
+
+function ViewerStudio({ models, initial }: StudioProps) {
   const params = useSearchParams();
   const referenceId = params.get('referenceId');
   const referenceVideoId = params.get('referenceVideoId');
@@ -30,6 +39,8 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
     || models.find(m => m.kind === requested) || models[0];
   const kind = selected?.kind || requested;
   const [completed, setCompleted] = useState<Generation[]>(initial?.completed ?? []);
+  const extraIds = useMemo(() => [referenceId, referenceVideoId], [referenceId, referenceVideoId]);
+  const links = useMediaLinks(completed, extraIds);
   const [tasks, setTasks] = useState<Task[]>(initial?.tasks ?? []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const { clearingFailedTasks, clearFailedTasks, rejectDismissedFailedTasks } = useClearFailedTasks(setTasks);
@@ -104,7 +115,10 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
   }, [models, selected, referenceId, referenceVideoId, updateDraft]);
 
   const removeGeneration = useCallback(async (generation: Generation) => {
-    if (busyId || !confirm('确认删除这条作品？删除后将无法继续访问。')) return;
+    const message = generation.params.mediaExpiresAt
+      ? '确认删除这条作品？已签发的临时链接最多还能使用 15 分钟。'
+      : '确认删除这条作品？';
+    if (busyId || !confirm(message)) return;
     setBusyId(generation.id);
     try {
       await deleteGenerationRecord(generation.id);
@@ -139,12 +153,13 @@ export function MediaStudio({ models, initial }: { models: Choice[]; initial?: I
         <div className="absolute inset-0">
           {error && <button className="absolute inset-x-2 top-2 z-10 rounded-lg bg-card p-3 text-sm" onClick={() => void refresh()}>加载结果失败，点击重试</button>}
           {loading ? <div className="surface p-6 text-sm text-muted-foreground">正在加载作品…</div>
-            : <Gallery generations={completed} tasks={tasks} onReuseGeneration={reuse}
+            : <Gallery generations={links.items} tasks={tasks} onReuseGeneration={reuse}
                 onRemoveGeneration={removeGeneration} busyGenerationId={busyId} onRemoveTask={removeTask}
                 onClearFailedTasks={() => void clearFailedTasks(tasks)} clearingFailedTasks={clearingFailedTasks} />}
         </div>
       </div>
       <Composer models={models} selected={selected} referenceId={referenceId} referenceVideoId={referenceVideoId}
+        sourceImageUrl={links.get(referenceId)?.resultUrl} sourceVideoUrl={links.get(referenceVideoId)?.resultUrl}
         onSelect={model => { setSelection(model.id); updateDraft(model.kind); }}
         onClearReference={source => updateDraft(kind, source ? { [source]: null } : { image: null, video: null })}
         onSubmit={task => {

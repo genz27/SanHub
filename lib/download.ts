@@ -19,16 +19,16 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([arrayBuffer], { type: mimeType });
 }
 
-/**
- * Fetches a remote asset as a blob and triggers a client-side download.
- * Supports both remote URLs and base64 data URLs.
- */
-export async function downloadAsset(url: string, filename: string): Promise<void> {
-  if (url.startsWith('/api/media/')) {
-    const href = new URL(url, window.location.origin);
-    href.searchParams.set('download', '1');
+// Attachment URLs are signed separately. Do not rewrite their query or buffer the entire download.
+export async function downloadAsset(url: string, filename: string, downloadUrl?: string): Promise<void> {
+  if (downloadUrl || url.startsWith('/api/media/')) {
+    const href = new URL(downloadUrl || url, window.location.origin);
+    if (href.protocol !== 'https:' && href.origin !== window.location.origin) throw new Error('Invalid download URL');
+    if (!downloadUrl) href.searchParams.set('download', '1');
     const link = document.createElement('a');
     link.href = href.toString();
+    link.referrerPolicy = 'no-referrer';
+    link.rel = 'noopener noreferrer';
     link.download = filename;
     document.body.appendChild(link);
     link.click();

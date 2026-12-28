@@ -308,11 +308,12 @@ export function ResultGallery({
   busyGenerationId = null,
   clearingFailedTasks = false,
 }: ResultGalleryProps) {
-  const [selected, setSelected] = useState<Generation | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = selectedId ? generations.find(item => item.id === selectedId) ?? null : null;
   const [selectedFailedTask, setSelectedFailedTask] = useState<Task | null>(null);
   const isTaskVideo = (task: Task) => task.type?.includes('video') || task.model?.includes('video');
   const handleSelectGeneration = useCallback((generation: Generation) => {
-    setSelected(generation);
+    setSelectedId(generation.id);
   }, []);
   const handleRemoveGeneration = useCallback((generation: Generation) => {
     if (!onRemoveGeneration) return;
@@ -320,12 +321,12 @@ export function ResultGallery({
   }, [onRemoveGeneration]);
   const handleReuseGeneration = useCallback((generation: Generation, target: 'image' | 'video') => {
     if (!onReuseGeneration) return;
-    setSelected(null);
+    setSelectedId(null);
     void onReuseGeneration(generation, target);
   }, [onReuseGeneration]);
   const handleEditGeneration = useCallback((generation: Generation) => {
     if (!onEditGeneration) return;
-    setSelected(null);
+    setSelectedId(null);
     onEditGeneration(generation);
   }, [onEditGeneration]);
 
@@ -354,21 +355,17 @@ export function ResultGallery({
   }, [selectedFailedTask]);
 
   useEffect(() => {
-    if (!selected) return;
-    const stillExists = generations.some((generation) => generation.id === selected.id);
-    if (!stillExists) {
-      setSelected(null);
-    }
-  }, [generations, selected]);
+    if (selectedId && !selected) setSelectedId(null);
+  }, [selectedId, selected]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selectedId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelected(null);
+      if (e.key === 'Escape') setSelectedId(null);
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [selected]);
+  }, [selectedId]);
 
   return (
     <>
@@ -545,7 +542,7 @@ export function ResultGallery({
           selected={selected}
           selectedFailedTask={selectedFailedTask}
           busyGenerationId={busyGenerationId}
-          onCloseSelected={() => setSelected(null)}
+          onCloseSelected={() => setSelectedId(null)}
           onCloseFailed={() => setSelectedFailedTask(null)}
           onReuseGeneration={onReuseGeneration ? handleReuseGeneration : undefined}
           onEditGeneration={onEditGeneration ? handleEditGeneration : undefined}

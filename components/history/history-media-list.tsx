@@ -45,7 +45,7 @@ interface GenerationCardProps {
   selectMode: boolean;
   onSelect: (id: string) => void;
   onView: (gen: Generation) => void;
-  onDownload: (url: string, id: string, type: string) => void;
+  onDownload: (url: string, id: string, type: string, downloadUrl?: string) => void;
   onDelete: (id: string) => void;
 }
 
@@ -161,7 +161,7 @@ const GenerationCard = memo(function GenerationCard({
           <div className="mt-3 flex flex-wrap items-center justify-end gap-1 sm:gap-2" onClick={(e) => e.stopPropagation()}>
             <HistoryReferenceLink generation={gen} compact />
             <button
-              onClick={() => onDownload(gen.resultUrl, gen.id, gen.type)}
+              onClick={() => onDownload(gen.resultUrl, gen.id, gen.type, gen.params.downloadUrl)}
               className="inline-flex items-center gap-1.5 px-2 py-2 sm:px-3 sm:py-1.5 bg-card/50 hover:bg-card border border-border hover:border-border/80 text-[11px] font-medium rounded-lg text-foreground/80 hover:text-foreground transition-all shadow-sm"
               title="下载到本地"
             >
@@ -285,7 +285,7 @@ export function HistoryMediaList({
   selectMode: boolean;
   onSelect: (id: string) => void;
   onView: (gen: Generation) => void;
-  onDownload: (url: string, id: string, type: string) => void;
+  onDownload: (url: string, id: string, type: string, downloadUrl?: string) => void;
   onDelete: (id: string) => void;
 }) {
   return (

@@ -15,58 +15,47 @@ export function isImageGenerationType(type?: string): boolean {
   return Boolean(type && !isVideoGenerationType(type) && type.endsWith('-image'));
 }
 
+export function stableMediaPath(id: string) {
+  return '/api/media/' + encodeURIComponent(id);
+}
+
 export function buildReusableImageReference(
-  generation: Pick<Generation, 'id' | 'type' | 'prompt'>
+  generation: Pick<Generation, 'id' | 'type' | 'prompt'> & Partial<Pick<Generation, 'resultUrl'>>
 ): ReusableImageReference | null {
   if (!isImageGenerationType(generation.type)) {
     return null;
   }
 
-  const mediaUrl = `/api/media/${generation.id}`;
-  return {
-    generationId: generation.id,
-    sourceUrl: mediaUrl,
-    previewUrl: mediaUrl,
-    prompt: generation.prompt || '',
-  };
+  return buildReusableImageReferenceFromId(generation.id, generation.prompt || '', generation.resultUrl);
 }
 
 export function generationReferenceImageUrls(
   generation: Pick<Generation, 'id'> & { params?: Generation['params'] }
 ): string[] {
-  const refs = generation.params?.referenceImages;
-  if (Array.isArray(refs) && refs.length > 0) {
-    return refs.map((url, index) => (
-      typeof url === 'string' && (url.startsWith('/api/media/') || url.startsWith('http://') || url.startsWith('https://'))
-        ? url
-        : `/api/media/${generation.id}?input=${index}`
-    ));
+  const { referenceImages, sourceGenerationId, sourceImageUrl, mediaExpiresAt, imageCount } = generation.params ?? {};
+  const local = (index: number) => stableMediaPath(generation.id) + '?input=' + index;
+  const readable = (url: unknown): url is string => typeof url === 'string' && /^(?:\/api\/media\/|https?:\/\/)/.test(url);
+  if (Array.isArray(referenceImages) && referenceImages.length) {
+    return mediaExpiresAt ? referenceImages.filter(readable)
+      : referenceImages.map((url, index) => readable(url) ? url : local(index));
   }
-
-  const sourceId = generation.params?.sourceGenerationId;
-  if (sourceId) {
-    return [`/api/media/${sourceId}`];
-  }
-
-  const count = Number(generation.params?.imageCount) || 0;
-  if (count > 0) {
-    return Array.from({ length: Math.min(10, count) }, (_, index) => (
-      `/api/media/${generation.id}?input=${index}`
-    ));
-  }
-
-  return [];
+  if (readable(sourceImageUrl)) return [sourceImageUrl];
+  if (mediaExpiresAt) return [];
+  // Legacy records can still have reference files in the database or on disk.
+  if (sourceGenerationId) return [stableMediaPath(sourceGenerationId)];
+  const count = Math.min(10, Number(imageCount) || 0);
+  return Array.from({ length: count }, (_, index) => local(index));
 }
 
 export function buildReusableImageReferenceFromId(
   generationId: string,
-  prompt = ''
+  prompt = '',
+  previewUrl = stableMediaPath(generationId)
 ): ReusableImageReference {
-  const mediaUrl = `/api/media/${generationId}`;
   return {
     generationId,
-    sourceUrl: mediaUrl,
-    previewUrl: mediaUrl,
+    sourceUrl: stableMediaPath(generationId),
+    previewUrl,
     prompt,
   };
 }
