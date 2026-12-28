@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { checkImageConfig, generateImage, type ImageGenerateRequest } from '@/lib/image-generator';
+import { checkImageConfig, generateImage, upscaleIntent, type ImageGenerateRequest } from '@/lib/image-generator';
 import { getImageModelWithChannel } from '@/lib/db/image-catalog-runtime';
 import { admitGeneration, validRequestId } from '@/lib/db/generation-client-request';
 import { failOrCancelGeneration, updateGeneration } from '@/lib/db/generation-mutations';
@@ -125,6 +125,7 @@ export async function POST(request: NextRequest) {
     }
     const params = {
       modelId: model.id, model: model.apiModel, modelName: model.name, ...options,
+      ...upscaleIntent(config, options.imageSize),
       imageCount: images.length, videoCount: referenceVideos.length || undefined, clientRequestId, progress: 0,
       sourceGenerationId, sourceVideoGenerationId,
       referenceDigest: videoReferenceDigest([...images, ...referenceVideos]),

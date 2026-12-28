@@ -10,6 +10,7 @@ export { resolveImageTarget };
 export type { ResolutionMap, ResolvedImageTarget };
 
 export interface ImageGenerateRequest {
+  upscaleTaskUUID?: string;
   modelId: string;
   prompt: string;
   size?: string;

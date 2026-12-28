@@ -89,6 +89,8 @@ export interface Generation {
 
 // 生成参数
 export interface GenerationParams {
+  // Internal provider identifier. Never accept this value from the caller.
+  upscaleTaskUUID?: string;
   // Response-only media fields. Never persist temporary URLs in generation requests.
   mediaExpiresAt?: number;
   downloadUrl?: string;

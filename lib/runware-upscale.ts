@@ -1,14 +1,13 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fetchExternalBuffer, readResponseBuffer } from './safe-fetch';
+import { fetchWithRetry } from './http-retry';
 import type { UpscaleTier } from './image-upscale';
 import { ProviderError, providerException } from './provider-error';
 
 const run = promisify(execFile);
 const maxSource = 32 * 1024 * 1024;
-const maxResponse = 96 * 1024 * 1024;
 const signature = Buffer.from('89504e470d0a1a0a', 'hex');
 const end = Buffer.from('0000000049454e44ae426082', 'hex');
 const prefix = 'data:image/png;base64,';
@@ -51,48 +50,99 @@ async function preparePng(url: string, normalize: boolean) {
   return (await job).stdout;
 }
 
-type Job = { tier: UpscaleTier; key: string };
-type Item = { taskUUID?: string; status?: string; imageBase64Data?: string; code?: string; message?: string };
+type Job = { tier: UpscaleTier; taskUUID: string; key: string };
+type Item = { taskUUID?: string; status?: string; imageURL?: string; code?: string; message?: string };
+type Envelope = { data?: Item[]; errors?: Item[] };
 
-async function upscale(png: Buffer, key: string, factor: number) {
-  const taskUUID = randomUUID();
+async function downloadPng(value: string) {
+  const url = new URL(value);
+  if (url.origin !== 'https://im.runware.ai' || url.username || url.password) throw new Error('Invalid PNG result');
+  // Only the task API gets the bearer token. The short-lived CDN URL stays on the server.
+  const signal = AbortSignal.timeout(45000);
+  const response = await fetchWithRetry(fetch, url.href, (): RequestInit => ({
+    method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit', signal,
+  }), { attempts: 2 });
+  if (response.status !== 200 || !/^image\/png(?:;|$)/i.test(response.headers.get('content-type') || '')) {
+    await response.body?.cancel();
+    throw new Error('Invalid PNG result');
+  }
+  return readResponseBuffer(response, 72 * 1024 * 1024);
+}
+
+async function upscale(png: Buffer, { key, taskUUID }: Job, factor: number) {
   const task = {
     taskType: 'upscale', taskUUID, model: 'runware:504@1',
     inputs: { image: prefix + png.toString('base64') }, upscaleFactor: factor,
-    outputType: 'base64Data', outputFormat: 'PNG', includeCost: true,
+    deliveryMethod: 'async', outputType: 'URL', outputFormat: 'PNG', ttl: 60, includeCost: true,
   };
-  const signal = AbortSignal.timeout(200000);
-  for (let poll = 0; poll <= 15; poll++) {
-    if (poll) await wait(Math.min(5000, 1000 * 2 ** poll), undefined, { signal });
+  const deadline = AbortSignal.timeout(200000);
+  let lastError: ProviderError | undefined;
+  let retryAfter = 0;
+  for (let poll = 0; poll <= 40 && !deadline.aborted; poll++) {
+    if (poll) {
+      await wait(Math.max(retryAfter, Math.min(5000, 1000 * 2 ** (poll - 1))), undefined, { signal: deadline })
+        .catch(() => { throw lastError ?? new Error('Media generation timed out'); });
+      retryAfter = 0;
+    }
     const context = { kind: 'image' as const, stage: poll ? 'status' as const : 'submit' as const,
       provider: 'Runware', secrets: [key] };
-    // Only read status after submission. A second upscale POST would incur a second charge.
-    const response = await fetch('https://api.runware.ai/v1', {
-      method: 'POST', redirect: 'error', cache: 'no-store', signal,
-      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-      body: JSON.stringify([poll ? { taskType: 'getResponse', taskUUID } : task]),
-    }).catch(error => { throw providerException(context, error); });
-    if (poll && (response.status === 429 || response.status === 503) && poll < 15) {
-      await response.body?.cancel();
+    // Even a lost submission response must only lead to read-only queries for the same UUID.
+    const payload = poll ? { taskType: 'getResponse', taskUUID } : task;
+    let response: Response;
+    let raw: Buffer;
+    try {
+      response = await fetch('https://api.runware.ai/v1', {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        signal: AbortSignal.any([deadline, AbortSignal.timeout(poll ? 15000 : 45000)]),
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify([payload]),
+      });
+      raw = await readResponseBuffer(response, 128 * 1024);
+    } catch (error) {
+      lastError = providerException(context, error);
       continue;
     }
-    const raw = await readResponseBuffer(response, response.ok ? maxResponse : 16384);
-    let body: { data?: Item[]; errors?: Item[] };
+
+    let body: Envelope = {};
     try {
       body = JSON.parse(raw.toString('utf8'));
     } catch {
-      throw new ProviderError(context, '图片处理服务返回无效响应', response);
+      // Preserve a gateway's HTTP status even when it returned HTML.
+      if (response.ok) {
+        lastError = new ProviderError(context, '图片处理服务返回无效响应', response);
+        continue;
+      }
     }
-    const item = Array.isArray(body?.data) && body.data.find(row => row?.taskUUID === taskUUID);
+    const item = Array.isArray(body?.data) ? body.data.find(row => row?.taskUUID === taskUUID) : undefined;
     const failure = body?.errors?.[0];
-    if (!response.ok || failure || !item || item.status === 'error') {
-      throw new ProviderError(context, '图片处理失败', response, failure || item);
+    if (!response.ok || failure || item?.status === 'error') {
+      const error = new ProviderError(context, '图片处理失败', response, failure || item);
+      const code = failure?.code ?? item?.code;
+      if (code === 'taskNotFound' && poll) {
+        if (poll <= 4) continue;
+        throw lastError ?? error;
+      }
+      // A timeout at submission may hide a queued job. A failed job returned by polling is terminal.
+      const timedOut = code === 'failedTaskTimeout' || code === 'timedOutTask';
+      const terminal = failure?.status === 'error' || item?.status === 'error' || timedOut;
+      const gateway = response.status === 408 || response.status >= 500;
+      const recoverSubmit = !poll && (timedOut || (gateway && !failure && !item));
+      const recoverPoll = poll && !terminal && (gateway || response.status === 429);
+      if (recoverSubmit || recoverPoll) {
+        lastError = error;
+        retryAfter = Math.min(200000, Math.max(0, Number(response.headers.get('retry-after')) || 0) * 1000);
+        continue;
+      }
+      throw error;
     }
-    if (item.status === 'processing') continue;
-    if (typeof item.imageBase64Data !== 'string') throw new Error('Invalid PNG result');
-    return Buffer.from(item.imageBase64Data, 'base64');
+    if (!item) throw new ProviderError(context, '未收到匹配的图片任务编号', response);
+    lastError = undefined;
+    // The initial acknowledgement can contain only taskType and taskUUID.
+    if (item.status === 'processing' || (!poll && !item.status && !item.imageURL)) continue;
+    if (typeof item.imageURL !== 'string') throw new Error('Invalid PNG result');
+    return downloadPng(item.imageURL);
   }
-  throw new Error('Media generation timed out');
+  throw lastError ?? new Error('Media generation timed out');
 }
 
 const queue: Array<() => void> = [];
@@ -109,7 +159,7 @@ export async function finishImage(url: string, job?: Job) {
     if (!size || (job && Math.max(size.width, size.height) !== 1024)) throw new Error('Invalid image output');
     if (!job) return prefix + source.toString('base64');
     const factor = job.tier === '4K' ? 4 : 2;
-    const result = await upscale(source, job.key, factor);
+    const result = await upscale(source, job, factor);
     const actual = pngSize(result);
     if (!actual || actual.width !== size.width * factor || actual.height !== size.height * factor) {
       throw new Error('Invalid PNG result');
