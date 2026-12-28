@@ -23,5 +23,4 @@ jobs:
       - run: npm run type-check
       - run: npm run lint
       - run: node --test scripts/verify-native-media.cjs
-      - run: node --test scripts/verify-r2-*.cjs
       - run: node -r ./scripts/load-typescript.cjs scripts/verify-image-sizing.ts

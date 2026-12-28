@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:media": "node --test scripts/verify-native-media.cjs scripts/verify-official-images.cjs scripts/verify-video-inputs.cjs scripts/verify-storage.cjs scripts/verify-postgres-generations.cjs scripts/verify-postgres-migration.cjs scripts/verify-postgres.cjs",
+    "test:media": "node --test scripts/verify-native-media.cjs scripts/verify-official-images.cjs scripts/verify-video-inputs.cjs scripts/verify-storage.cjs scripts/verify-r2-edge.cjs scripts/verify-r2-preview.cjs scripts/verify-r2-worker.cjs scripts/verify-postgres-generations.cjs scripts/verify-postgres-migration.cjs scripts/verify-postgres.cjs",
     "type-check": "tsc --noEmit",
     "lint:fix": "next lint --fix"
   },
