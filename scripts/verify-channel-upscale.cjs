@@ -196,6 +196,75 @@ test('async acknowledgement, processing and final PNG share one task ID', async 
   assert.equal(calls.length, 3);
 });
 
+test('only a matching processing job gets eight minutes, measured from a single submission', async t => {
+  const source = 'data:image/png;base64,' + image('1024x1024');
+  const png = image('4096x4096');
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(require('node:timers/promises'), 'setTimeout', async ms => {
+    now += ms;
+    assert.ok(now <= 480_000);
+  });
+  let mode;
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (url === cdn) return pngResponse(init, png);
+    const [body] = JSON.parse(init.body);
+    calls.push([now, body.taskType, body.taskUUID]);
+    if (body.taskType === 'upscale') return Response.json({ data: [{ taskUUID: body.taskUUID }] });
+    if (mode === 'unconfirmed') return new Response('busy', { status: 503, headers: { 'Retry-After': '35' } });
+    if (mode === 'slow' && now > 300_000) return success(body.taskUUID);
+    return Response.json({ data: [{ taskUUID: body.taskUUID, status: 'processing' }] });
+  });
+  for (mode of ['slow', 'pending', 'unconfirmed']) {
+    const job = { tier: '4K', key: first, taskUUID: randomUUID() };
+    calls.length = 0;
+    now = 0;
+    const result = finishImage(source, job);
+    if (mode === 'slow') {
+      assert.ok(await result === 'data:image/png;base64,' + png);
+      assert.ok(now > 300_000 && now < 480_000);
+    } else if (mode === 'pending') {
+      await assert.rejects(result, /Runware processing timed out/);
+      assert.equal(now, 480_000);
+    } else {
+      await assert.rejects(result, /HTTP 503/);
+      assert.equal(now, 200_000);
+      assert.equal(calls[2][0] - calls[1][0], 35_000);
+    }
+    assert.deepEqual(calls[0], [0, 'upscale', job.taskUUID]);
+    assert.ok(calls.slice(1).every(([,type,id]) => type === 'getResponse' && id === job.taskUUID));
+  }
+});
+
+test('two waiting upscales leave local PNG processing available', async t => {
+  const source = 'data:image/png;base64,' + image('1024x1024');
+  const png = image('2048x2048');
+  let release, ready;
+  const bothWaiting = new Promise(resolve => { ready = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  let waiting = 0;
+  t.mock.method(require('node:timers/promises'), 'setTimeout', async () => {
+    if (++waiting === 2) ready();
+    await blocked;
+  });
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (url === cdn) return pngResponse(init, png);
+    const [body] = JSON.parse(init.body);
+    return body.taskType === 'getResponse' ? success(body.taskUUID)
+      : Response.json({ data: [{ taskUUID: body.taskUUID, status: 'processing' }] });
+  });
+  const pending = Promise.all([1, 2].map(() => finishImage(source, { tier: '2K', key: first, taskUUID: randomUUID() })));
+  try {
+    await bothWaiting;
+    const result = await Promise.race([finishImage(source), new Promise(resolve => setImmediate(resolve))]);
+    assert.ok(result === source);
+  } finally {
+    release();
+    await pending;
+  }
+});
+
 test('504 failedTaskTimeout and network ambiguity recover by UUID without a second paid submission', async t => {
   const source = 'data:image/png;base64,' + image('1024x1024');
   const png = image('2048x2048');

@@ -47,16 +47,6 @@
   .shell :global(.task-kind) { display: none; }
   .shell :global(.task-status) { flex-direction: row; gap: 6px; padding-inline: 8px 28px; }
   .shell :global(.task-status > svg) { width: 16px; height: 16px; margin: 0; }
-  .shell :global(.task-progress) {
-    position: absolute;
-    inset: auto 8px 5px;
-    width: auto;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .shell :global(.task-progress > div) { flex: 1; }
-  .shell :global(.task-progress > p) { margin: 0; }
 }
 @container (max-height: 80px) {
   .shell :global(.result-caption),
@@ -65,5 +55,4 @@
   .shell :global(.task-status > svg) { display: none; }
   .shell :global(.result-play) { width: 24px; height: 24px; padding: 6px; }
   .shell :global(.task-status) { padding-bottom: 10px; }
-  .shell :global(.task-progress) { bottom: 1px; }
 }

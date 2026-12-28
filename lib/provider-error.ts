@@ -120,6 +120,7 @@ const localErrors = new Map([
   ['Image processing busy', '图片处理繁忙，请稍后再试'],
   ['Unavailable image size', '所选尺寸已关闭，请刷新页面'],
   ['Media generation timed out', '查询进度 · 等待上游生成超时'],
+  ['Runware processing timed out', '查询进度 · 图片处理服务在 8 分钟内未返回成品'],
   ['Missing video job ID', '提交生成 · 上游未返回视频任务编号'],
   ['Missing image in provider response', '图片生成 · 上游未返回图片内容'],
   ['Missing image in Google response', '图片生成 · Google 未返回图片内容'],

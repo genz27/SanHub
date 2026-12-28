@@ -422,25 +422,9 @@ export function ResultGallery({
                   style={tileStyle(heights[index])}
                   className="result-tile group relative aspect-video bg-card/60 rounded-xl overflow-hidden border border-sky-500/30"
                 >
-                  {/* 加载动画背景 */}
-                  <div className="task-status absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-sky-500/10 to-emerald-500/10">
-                    <Loader2 className="w-8 h-8 text-foreground/60 animate-spin mb-2" />
-                    <p className="text-xs text-foreground/60">
-                      {task.status === 'processing' ? '生成中...' : '排队中...'}
-                    </p>
-                    {/* 进度显示 */}
-                    {typeof task.progress === 'number' && task.progress > 0 && (
-                      <div className="task-progress mt-2 w-24">
-                        <div className="h-1.5 bg-card/60 rounded-full overflow-hidden">
-                          <div 
-                            className="h-full bg-foreground transition-all duration-300"
-                            style={{ width: `${task.progress}%` }}
-                          />
-                        </div>
-                        <p className="text-[10px] text-foreground/50 text-center mt-1">{task.progress}%</p>
-                      </div>
-                    )}
-                  </div>
+                  <p role="status" className="absolute inset-0 grid place-items-center bg-gradient-to-br from-sky-500/10 to-emerald-500/10 text-center text-sm font-medium text-foreground/80">
+                    {task.status === 'processing' ? '生成中' : '排队中'}
+                  </p>
                   {/* 任务类型标签 */}
                   <div className="task-kind absolute top-2 left-2 px-2 py-1 bg-sky-500/50 rounded-md flex items-center gap-1">
                     {isTaskVideo(task) ? (
