@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getSafeChatModelPicker } from '@/lib/db/chat-catalog-picker';
+import { languageChannelId } from '@/lib/language-channel';
 
 export async function GET(request: NextRequest) {
   try {
@@ -22,7 +23,7 @@ export async function GET(request: NextRequest) {
       const { getChatModels } = await import('@/lib/db/chat-models');
       const models = await getChatModels(false);
       return NextResponse.json(
-        { success: true, data: models },
+        { success: true, data: models.filter(model => model.id !== languageChannelId) },
         { headers: { 'Cache-Control': 'no-store, max-age=0' } }
       );
     }
@@ -91,7 +92,7 @@ export async function PUT(request: NextRequest) {
 
     const { id, ...updates } = body;
 
-    if (!id) {
+    if (typeof id !== 'string' || !id || id === languageChannelId) {
       return NextResponse.json({ success: false, error: '缺少 ID' }, { status: 400 });
     }
 
@@ -121,7 +122,7 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 
-    if (!id) {
+    if (!id || id === languageChannelId) {
       return NextResponse.json({ success: false, error: '缺少 ID' }, { status: 400 });
     }
 

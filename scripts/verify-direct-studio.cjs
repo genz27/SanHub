@@ -49,6 +49,7 @@ function shallow(t) {
     return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }];
   });
   t.mock.method(React, 'useRef', initial => slots[i++] ??= { current: initial });
+  t.mock.method(React, 'useContext', () => null);
   t.mock.method(React, 'useMemo', fn => fn());
   t.mock.method(React, 'useCallback', fn => fn);
   t.mock.method(React, 'useEffect', () => {});

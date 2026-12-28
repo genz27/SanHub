@@ -20,6 +20,7 @@ import { formatDate } from '@/lib/utils';
 import { toast } from '@/components/ui/toaster';
 import { DetailImage } from '@/components/ui/media-preview';
 import { GalleryVideo } from '@/components/ui/video-playback';
+import { ExtractPromptButton } from './prompt-tools';
 import { displayPromptTitle, isRegionEditPrompt } from '@/lib/region-edit-document';
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
 import { referenceAction, ReferenceCounts } from '@/components/history/reuse-reference';
@@ -190,6 +191,9 @@ export function ResultGalleryLightbox({
                     </button>
                   )}
                   <div className="flex flex-wrap gap-2">
+                    {selected.resultUrl && <ExtractPromptButton
+                      source={{ url: selected.resultUrl, kind: isVideoGeneration(selected) ? 'video' : 'image' }}
+                      onApply={onCloseSelected} />}
                     <button
                       disabled={!selected.resultUrl}
                       onClick={() => openAssetInNewTab(selected.resultUrl)}

@@ -1,7 +1,7 @@
 import type { MediaKind } from './media-providers';
 
-export type ProviderStage = 'models' | 'submit' | 'status' | 'content';
-const stages = { models: '获取模型', submit: '提交生成', status: '查询进度', content: '下载成品' };
+export type ProviderStage = 'models' | 'submit' | 'status' | 'content' | 'extract';
+const stages = { models: '获取模型', submit: '提交生成', status: '查询进度', content: '下载成品', extract: '反推提示词' };
 const maxBytes = 16 * 1024;
 const controls = new RegExp('[\\p{Cc}\\p{Cf}\\s]+', 'gu');
 
@@ -42,6 +42,7 @@ function identifier(value: unknown, secrets: string[]) {
 }
 
 export class ProviderError extends Error {
+  readonly httpStatus?: number;
   constructor(context: Context, fallback: string, response?: Response, payload?: unknown) {
     const { provider, kind, stage, secrets } = context;
     const data = record(payload);
@@ -60,6 +61,7 @@ export class ProviderError extends Error {
     const title = [provider === 'meta' ? 'Meta' : provider === 'minimax' ? 'MiniMax H3' : provider, action, status].filter(Boolean).join(' · ');
     super([title, reason || fallback, code && '错误码 ' + code, trace && '请求编号 ' + trace].filter(Boolean).join('\n'));
     this.name = 'ProviderError';
+    this.httpStatus = response?.status;
   }
 }
 
