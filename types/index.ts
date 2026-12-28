@@ -89,6 +89,12 @@ export interface Generation {
 
 // 生成参数
 export interface GenerationParams {
+  // Response-only media fields. Never persist temporary URLs in generation requests.
+  mediaExpiresAt?: number;
+  downloadUrl?: string;
+  sourceImageUrl?: string;
+  sourceVideoUrl?: string;
+  sourceVideoDownloadUrl?: string;
   previewUrl?: string;
   model?: string;
   modelId?: string;
@@ -103,7 +109,7 @@ export interface GenerationParams {
   imageSize?: string;
   quality?: string;
   size?: string; // Z-Image 分辨率
-  referenceImages?: string[]; // stored media URLs; clients receive /api/media/:id?input=n
+  referenceImages?: string[]; // Stored pointers are projected into authorized client URLs.
   loras?: string | Record<string, number>; // Z-Image LoRA 配置
   channel?: 'modelscope' | 'gitee'; // Z-Image 渠道
   videoCount?: number;

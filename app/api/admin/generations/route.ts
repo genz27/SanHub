@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { adminDeleteGeneration, getAllGenerations } from '@/lib/db/generations';
+import { withMediaLinks } from '@/lib/media-links';
 
 export async function GET(request: Request) {
   try {
@@ -24,11 +25,11 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
-      data: generations,
+      data: await withMediaLinks(generations, session.user.id),
       total,
       page,
       hasMore: offset + generations.length < total,
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
   } catch (error) {
     console.error('Get generations error:', error);
     return NextResponse.json({ error: '获取记录失败' }, { status: 500 });

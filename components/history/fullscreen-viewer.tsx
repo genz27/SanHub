@@ -11,6 +11,7 @@ import { toast } from '@/components/ui/toaster';
 import { DetailImage } from '@/components/ui/media-preview';
 import { GalleryVideo } from '@/components/ui/video-playback';
 import { formatDate } from '@/lib/utils';
+import { stableMediaPath } from '@/lib/generation-reference';
 import type { Generation } from '@/types';
 import { displayPromptTitle } from '@/lib/region-edit-document';
 import { GenerationReferenceImages } from '@/components/generator/generation-reference-images';
@@ -81,7 +82,7 @@ export function FullscreenViewer({
   badge: HistoryMediaBadge;
   isVideo: boolean;
   onClose: () => void;
-  onDownload: (url: string, id: string, type: string) => void;
+  onDownload: (url: string, id: string, type: string, downloadUrl?: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -209,9 +210,16 @@ export function FullscreenViewer({
                 <ReferenceCounts generation={gen} />
                 {gen.resultUrl && (
                   <button
-                    onClick={() => { navigator.clipboard.writeText(gen.resultUrl); toast({ title: '已复制 URL' }); }}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(window.location.origin + stableMediaPath(gen.id));
+                        toast({ title: '已复制站内地址' });
+                      } catch {
+                        toast({ title: '复制失败，请检查浏览器权限', variant: 'destructive' });
+                      }
+                    }}
                     className="p-1 text-foreground/40 hover:text-foreground/80 rounded transition-colors"
-                    title="复制 URL"
+                    title="复制站内地址"
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>
@@ -224,7 +232,7 @@ export function FullscreenViewer({
             <div className="order-first flex flex-wrap gap-2 shrink-0 w-full md:order-last md:w-auto">
               <HistoryReferenceLink generation={gen} />
               <button
-                onClick={() => onDownload(gen.resultUrl, gen.id, gen.type)}
+                onClick={() => onDownload(gen.resultUrl, gen.id, gen.type, gen.params.downloadUrl)}
                 className="flex items-center justify-center gap-2 px-5 py-2 bg-foreground text-background rounded-xl hover:opacity-90 transition-colors text-sm font-medium"
               >
                 <Download className="w-3.5 h-3.5" />

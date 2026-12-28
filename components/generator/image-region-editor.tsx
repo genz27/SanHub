@@ -19,7 +19,7 @@ import {
 import type { Generation, SafeImageModel } from '@/types';
 import { toast } from '@/components/ui/toaster';
 import { OptionChipGroup } from '@/components/generator/option-chip-group';
-import { toProxiedMediaUrl } from '@/lib/client-media-url';
+import { useMediaLinks } from '@/lib/use-media-links';
 import {
   clampNormalizedRect,
   clientPointToNormalized,
@@ -191,7 +191,7 @@ export function ImageRegionEditor({
   const [showGuide, setShowGuide] = useState(false);
   const [fitted, setFitted] = useState({ width: 0, height: 0 });
   const [busy, setBusy] = useState(false);
-  const [imageReady, setImageReady] = useState(false);
+  const [loadedUrl, setLoadedUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -213,7 +213,9 @@ export function ImageRegionEditor({
     [aspectRatio, globalNote, imageSize, mode, regions]
   );
   const outputPixels = resolveOutputPixels(model, aspectRatio, imageSize);
-  const sourceUrl = toProxiedMediaUrl(`/api/media/${generation.id}`);
+  const sources = useMemo(() => [generation], [generation]);
+  const sourceUrl = useMediaLinks(sources).get(generation.id)?.resultUrl;
+  const imageReady = !!sourceUrl && sourceUrl === loadedUrl;
   const singleRegion = regions.length === 1 ? regions[0] : null;
   const instructionValue = singleRegion ? singleRegion.note : globalNote;
 
@@ -461,6 +463,7 @@ export function ImageRegionEditor({
   };
 
   const buildResult = useCallback(async (): Promise<RegionEditResult | null> => {
+    if (!imageReady || !sourceUrl) return null;
     if (regions.length === 0) {
       toast({ title: '还没有选区', description: '先框选或画圈标出要改的区域' });
       return null;
@@ -493,7 +496,7 @@ export function ImageRegionEditor({
     } finally {
       setBusy(false);
     }
-  }, [aspectRatio, currentDraft, globalNote, imageSize, mode, model?.features.imageSize, regions, sourceUrl]);
+  }, [aspectRatio, currentDraft, globalNote, imageReady, imageSize, mode, model?.features.imageSize, regions, sourceUrl]);
 
   const tools = useMemo(
     () =>
@@ -627,17 +630,23 @@ export function ImageRegionEditor({
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
               >
-                <img
+                {sourceUrl ? <img
                   ref={imageRef}
+                  crossOrigin="anonymous"
+                  referrerPolicy="no-referrer"
                   src={sourceUrl}
                   alt={generation.prompt || 'Region editor source'}
                   className="block h-full w-full"
                   draggable={false}
                   onLoad={() => {
-                    setImageReady(true);
+                    setLoadedUrl(sourceUrl);
                     updateFitted();
                   }}
-                />
+                  onError={() => {
+                    setLoadedUrl('');
+                    toast({ title: '原图暂时无法加载，请稍后重试', variant: 'destructive' });
+                  }}
+                /> : <span role="status" className="text-sm text-muted-foreground">原图暂时不可用</span>}
                 {regions.map((region, index) => {
                   const isSelected = region.id === selectedId;
                   const color = regionColor(index);
@@ -818,7 +827,7 @@ export function ImageRegionEditor({
             )}
             <button
               type="button"
-              disabled={busy || submitting}
+              disabled={busy || submitting || !imageReady}
               onClick={async () => {
                 const result = await buildResult();
                 if (result) onApply(result);
@@ -829,7 +838,7 @@ export function ImageRegionEditor({
             </button>
             <button
               type="button"
-              disabled={busy || submitting}
+              disabled={busy || submitting || !imageReady}
               onClick={async () => {
                 const result = await buildResult();
                 if (result) await onApplyAndGenerate(result);

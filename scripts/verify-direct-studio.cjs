@@ -1,0 +1,295 @@
+// node --test scripts/verify-direct-studio.cjs
+require('./load-typescript.cjs');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+require.extensions['.tsx'] = (module, filename) => {
+  const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+    fileName: filename,
+  });
+  module._compile(outputText, filename);
+};
+
+const { Composer } = require('../components/generator/media-composer');
+const { MediaStudio } = require('../components/generator/media-studio');
+const { ReferenceVideoInput } = require('../components/generator/reference-video-input');
+const { VideoTrimDialog } = require('../components/generator/video-trim-dialog');
+const { ResultGallery } = require('../components/generator/result-gallery');
+const { ResultGalleryLightbox } = require('../components/generator/result-gallery-lightbox');
+const { GenerationReferenceImages } = require('../components/generator/generation-reference-images');
+const { GalleryVideo } = require('../components/ui/video-playback');
+const { MediaPreview } = require('../components/ui/media-preview');
+const { buildReusableImageReference, generationReferenceImageUrls } = require('../lib/generation-reference');
+const { fetchImageAsFile, loadImage } = require('../lib/image-canvas');
+const { videoReferenceLimits } = require('../lib/video-references');
+const render = (type, props) => renderToStaticMarkup(React.createElement(type, props));
+const signed = (key, version = 1) => 'https://media.invalid/api/media/' + key + '?X-Amz-Signature=test' + version;
+const image = signed('source.png');
+const video = signed('source.mp4');
+
+function install(t, globals) {
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+  }
+}
+
+// Exercise the actual JSX event callbacks without installing a DOM implementation.
+function shallow(t) {
+  const slots = [];
+  let i;
+  t.mock.method(React, 'useState', initial => {
+    const slot = slots[i++] ??= { value: typeof initial === 'function' ? initial() : initial };
+    return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }];
+  });
+  t.mock.method(React, 'useRef', initial => slots[i++] ??= { current: initial });
+  t.mock.method(React, 'useMemo', fn => fn());
+  t.mock.method(React, 'useCallback', fn => fn);
+  t.mock.method(React, 'useEffect', () => {});
+  t.mock.method(React, 'useLayoutEffect', () => {});
+  return (fn, props) => { i = 0; return fn(props); };
+}
+
+function find(node, matches) {
+  if (!React.isValidElement(node)) return;
+  if (matches(node)) return node;
+  for (const child of React.Children.toArray(node.props.children)) {
+    const found = find(child, matches);
+    if (found) return found;
+  }
+}
+
+test('reference pointers remain stable and signed previews do not create extra media routes', () => {
+  const ref = buildReusableImageReference({ id: 'source', type: 'gemini-image', resultUrl: image });
+  assert.equal(ref.sourceUrl, '/api/media/source');
+  assert.equal(ref.previewUrl, image);
+  const urls = params => generationReferenceImageUrls({ id: 'item', params });
+  assert.deepEqual(urls({ imageCount: 2 }), ['/api/media/item?input=0', '/api/media/item?input=1']);
+  assert.deepEqual(urls({ sourceGenerationId: 'source' }), ['/api/media/source']);
+  assert.deepEqual(urls({ sourceGenerationId: 'revoked', imageCount: 3, mediaExpiresAt: 1 }), []);
+  assert.deepEqual(urls({ sourceImageUrl: image, mediaExpiresAt: 1 }), [image]);
+  assert.deepEqual(urls({ referenceImages: [image, '/api/media/item?input=1'], mediaExpiresAt: 1 }),
+    [image, '/api/media/item?input=1']);
+});
+
+test('history and studio show authorized sources directly, including a video-only record', () => {
+  for (const sourceImageUrl of [undefined, image]) {
+    const html = render(GenerationReferenceImages, { generation: {
+      id: 'item', params: { sourceImageUrl, sourceVideoUrl: video, mediaExpiresAt: 1 },
+    } });
+    assert.equal(html.includes('src="' + video + '"'), true);
+    assert.equal(html.includes('src="' + image + '"'), !!sourceImageUrl);
+    assert.doesNotMatch(html, /(?:src|href)="\/api\/media\//);
+  }
+  const legacy = mediaExpiresAt => render(GenerationReferenceImages, { generation: {
+    id: 'item', params: { sourceVideoGenerationId: 'local', mediaExpiresAt },
+  } });
+  assert.ok(legacy(undefined).includes('src="/api/media/local"'));
+  assert.equal(legacy(1), '');
+});
+
+test('missing or pending source never probes the media route, valid video loads directly', () => {
+  const input = sourceUrl => render(ReferenceVideoInput, { clips: [], sourceId: 'source', sourceUrl,
+    limits: videoReferenceLimits('meta', 'muse-video-2.0') });
+  for (const src of [undefined, '']) assert.doesNotMatch(input(src), /<video|\/api\/media\//);
+  assert.ok(input(video).includes('src="' + video + '#t=0.08"'));
+});
+
+test('studio uses feed URLs for both references and explains the lifetime of signed links on deletion', async t => {
+  const draw = shallow(t);
+  const prompts = [];
+  install(t, { window: {}, confirm: message => { prompts.push(message); return false; } });
+  t.mock.method(React, 'useContext', () => new URLSearchParams('referenceId=img&referenceVideoId=vid'));
+  t.mock.method(require('next-auth/react'), 'useSession', () => ({ data: { user: { id: 'viewer' } } }));
+  const completed = [
+    { id: 'img', resultUrl: image, params: { mediaExpiresAt: Date.now() + 900_000 } },
+    { id: 'vid', resultUrl: video, params: { mediaExpiresAt: Date.now() + 900_000 } },
+    { id: 'local', resultUrl: '/api/media/local', params: {} },
+  ];
+  const initial = { viewerId: 'viewer', tasks: [], completed };
+  const studio = draw(MediaStudio, { models: [], initial });
+  const tree = draw(studio.type, studio.props);
+  const switched = draw(MediaStudio, { models: [], initial: { ...initial, viewerId: 'another' } });
+  assert.equal(switched.props.initial, undefined);
+  const composer = find(tree, e => e.type === Composer);
+  assert.equal(composer.props.sourceImageUrl, image);
+  assert.equal(composer.props.sourceVideoUrl, video);
+  const gallery = find(tree, e => e.props.onRemoveGeneration);
+  await gallery.props.onRemoveGeneration(completed[0]);
+  await gallery.props.onRemoveGeneration(completed[2]);
+  assert.match(prompts[0], /15/);
+  assert.doesNotMatch(prompts[1], /15/);
+});
+
+test('an open trim editor stays mounted across renewal and disappears on revocation', t => {
+  const draw = shallow(t);
+  const input = sourceUrl => draw(ReferenceVideoInput, { clips: [], sourceUrl,
+    sourceId: 'source', source: { id: 'source', seconds: 10 }, limits: videoReferenceLimits('meta', 'muse-video-2.0') });
+  find(input(video), e => e.props['aria-haspopup'] === 'dialog').props.onClick();
+  const dialog = url => find(input(url), e => e.type === VideoTrimDialog);
+  const next = signed('source.mp4', 2);
+  assert.equal(dialog(video).key, dialog(next).key);
+  assert.equal(dialog(next).props.src, next);
+  assert.equal(dialog(''), undefined);
+  assert.equal(find(input(''), e => e.type === 'video'), undefined);
+});
+
+test('trim playback stays muted, preserves the draft and releases its decoder on close', t => {
+  const draw = shallow(t);
+  const dialog = src => draw(VideoTrimDialog, { src, seconds: 10, minMs: 4000, maxMs: 10000, totalMs: 30000, otherMs: 0,
+    trim: { startMs: 1000, durationMs: 4500 } });
+  const player = src => find(dialog(src), e => e.type === 'video');
+  const start = src => find(dialog(src), e => e.props.min === 0 && e.props.ms != null);
+  const release = [];
+  const element = { paused: false, currentTime: 3, pause() { this.paused = true; },
+    removeAttribute: attr => release.push(attr), load: () => release.push('load') };
+  player(video).ref(element);
+  assert.ok(element.muted && element.volume === 0);
+  start(video).props.onChange(2000);
+  const next = signed('source.mp4', 2);
+  player(next).props.onPause({ currentTarget: element });
+  assert.equal(player(next).props.src, next);
+  assert.equal(start(next).props.ms, 2000);
+  player(next).props.onLoadedMetadata({ currentTarget: element });
+  assert.equal(element.currentTime, 3);
+  player(next).ref(null);
+  assert.deepEqual(release, ['src', 'load']);
+});
+
+test('submitting an image and video reference sends only the stable image path and video ID', async t => {
+  const draw = shallow(t);
+  install(t, { navigator: { onLine: true } });
+  t.mock.method(require('next-auth/react'), 'useSession', () => ({ data: { user: { id: 'viewer' } } }));
+  t.mock.method(require('../components/ui/toaster'), 'toast', () => {});
+  const submit = t.mock.method(require('../lib/generation-submit'), 'submitStudioGeneration', async () => null);
+  const selected = { kind: 'video', id: 'test', provider: 'meta', apiModel: 'muse-video-2.0',
+    reference: true, videoReference: true, defaultRatio: '16:9', ratios: [{ value: '16:9' }],
+    defaultDuration: '10s', durations: [{ value: '10s' }] };
+  const props = { selected, models: [selected], referenceId: 'img', referenceVideoId: 'vid',
+    sourceImageUrl: image, sourceVideoUrl: video };
+  const action = tree => find(tree, e => e.type === 'button' && e.props.className?.includes('ml-auto'));
+  const tree = draw(Composer, props);
+  find(tree, e => e.type === 'textarea').props.onChange({ target: { value: 'A bird' } });
+  find(tree, e => e.type === ReferenceVideoInput).props.onMetadata({ id: 'vid', seconds: 6, width: 1280, height: 720 });
+  for (const url of ['', undefined]) {
+    assert.ok(action(draw(Composer, { ...props, sourceImageUrl: url })).props.disabled);
+    assert.ok(action(draw(Composer, { ...props, sourceVideoUrl: url })).props.disabled);
+  }
+  const button = action(draw(Composer, props));
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  await Promise.resolve();
+  assert.equal(submit.mock.callCount(), 1);
+  const body = submit.mock.calls[0].arguments[1];
+  assert.doesNotMatch(body, /X-Amz-Signature|media\.invalid/);
+  assert.equal(JSON.parse(body).referenceImageUrl, '/api/media/img');
+  assert.equal(JSON.parse(body).referenceVideoId, 'vid');
+});
+
+test('renewal leaves active playback intact until pause, then restores position on the new URL', t => {
+  const draw = shallow(t);
+  const player = src => GalleryVideo({ src, mode: 'detail' });
+  const a = player(video);
+  const b = player(signed('source.mp4', 2));
+  assert.equal(a.key, b.key);
+  assert.notEqual(b.key, player(signed('other.mp4', 2)).key);
+  const element = { currentTime: 3.5, paused: false, ended: false };
+  draw(a.type, a.props).ref(element);
+  const active = draw(b.type, b.props);
+  assert.equal(active.props.src, video);
+  element.paused = true;
+  active.props.onPause({ currentTarget: element });
+  const paused = draw(b.type, b.props);
+  assert.equal(paused.props.src, b.props.src);
+  element.currentTime = 0;
+  paused.props.onLoadedMetadata({ currentTarget: element });
+  assert.equal(element.currentTime, 3.5);
+});
+
+test('a failed range request switches to the renewed video URL and resumes the current position', t => {
+  const draw = shallow(t);
+  install(t, { document: { hidden: false } });
+  const player = src => GalleryVideo({ src, mode: 'detail' });
+  const old = player(video);
+  const fresh = player(signed('source.mp4', 2));
+  let resumed = 0;
+  const element = { currentTime: 2.2, paused: false, ended: false, play: async () => { resumed++; } };
+  draw(old.type, old.props).ref(element);
+  draw(fresh.type, fresh.props).props.onError({ currentTarget: element });
+  const replacement = draw(fresh.type, fresh.props);
+  assert.equal(replacement.props.src, fresh.props.src);
+  element.currentTime = 0;
+  replacement.props.onLoadedMetadata({ currentTarget: element });
+  assert.equal(element.currentTime, 2.2);
+  assert.equal(resumed, 1);
+});
+
+test('open lightbox tracks current results by ID and closes when authorization disappears', t => {
+  const draw = shallow(t);
+  const item = { id: 'source', type: 'gemini-image', resultUrl: image, params: {} };
+  const fresh = { ...item, resultUrl: signed('source.png', 2) };
+  const gallery = generations => draw(ResultGallery, { generations });
+  const card = find(gallery([item]), e => e.props.generation === item);
+  card.props.onSelect(item);
+  const lightbox = rows => find(gallery(rows), e => e.props.onCloseSelected);
+  assert.equal(lightbox([fresh]).props.selected, fresh);
+  assert.equal(lightbox([]), undefined);
+});
+
+test('failed previews fall back once and recover on renewed links', t => {
+  const draw = shallow(t);
+  const preview = version => find(draw(MediaPreview.type, { item: { type: 'gemini-image',
+    resultUrl: signed('original.png', version), params: { previewUrl: signed('thumbnail.jpg', version) } } }),
+    e => e.type === 'img');
+  assert.equal(preview(1).props.src, signed('thumbnail.jpg'));
+  preview(1).props.onError();
+  assert.equal(preview(1).props.src, signed('original.png'));
+  preview(1).props.onError();
+  assert.equal(preview(1), undefined);
+  assert.equal(preview(2).props.src, signed('thumbnail.jpg', 2));
+});
+
+test('lightbox copies a stable authorized route and downloads with a separate attachment signature', t => {
+  const draw = shallow(t);
+  const copied = [];
+  install(t, { document: { body: {} }, window: { location: { origin: 'https://studio.invalid' } },
+    navigator: { clipboard: { writeText: text => copied.push(text) } } });
+  t.mock.method(require('react-dom'), 'createPortal', children => children);
+  t.mock.method(require('../components/ui/toaster'), 'toast', () => {});
+  const download = t.mock.method(require('../lib/download'), 'downloadAsset', async () => {});
+  const selected = { id: 'item', type: 'gemini-image', resultUrl: image, prompt: 'sample',
+    params: { downloadUrl: signed('download.png'), permalink: image } };
+  const tree = draw(ResultGalleryLightbox, { selected });
+  const copy = find(tree, e => e.type === 'button' && e.props.title?.includes('URL'));
+  copy.props.onClick();
+  assert.deepEqual(copied, ['https://studio.invalid/api/media/item']);
+  assert.equal(find(tree, e => e.type === 'a' && e.props.href === image), undefined);
+  find(tree, e => e.type === 'button' && find(e, child => child.type === require('lucide-react').Download)).props.onClick();
+  assert.deepEqual(download.mock.calls[0].arguments, [image, 'sanhub-item.png', selected.params.downloadUrl]);
+});
+
+test('canvas does not mutate signed query parameters or send cross-origin cookies', async t => {
+  const read = t.mock.method(globalThis, 'fetch', async () => new Response('pixels', { headers: { 'Content-Type': 'image/png' } }));
+  const file = await fetchImageAsFile(image, 'source.png');
+  assert.equal(file.type, 'image/png');
+  const [url, init] = read.mock.calls[0].arguments;
+  assert.equal(url, image);
+  assert.equal(init.mode, 'cors');
+  assert.equal(init.credentials, 'same-origin');
+  assert.equal(init.referrerPolicy, 'no-referrer');
+  install(t, { Image: class {
+    set src(value) {
+      assert.equal(value, image);
+      assert.equal(this.crossOrigin, 'anonymous');
+      assert.equal(this.referrerPolicy, 'no-referrer');
+      this.onload();
+    }
+  } });
+  await loadImage(image);
+});

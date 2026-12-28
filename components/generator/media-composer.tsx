@@ -93,8 +93,10 @@ function useUploads<T extends { file: File; preview: string }>() {
 
 const modelKey = (model: Choice) => model.kind + ':' + model.id;
 
-export function Composer({ selected, models, referenceId, referenceVideoId, onSubmit, onSelect, onClearReference }: {
+export function Composer({ selected, models, referenceId, referenceVideoId, sourceImageUrl, sourceVideoUrl,
+  onSubmit, onSelect, onClearReference }: {
   selected?: Choice; models: Choice[]; referenceId: string | null; referenceVideoId: string | null;
+  sourceImageUrl?: string; sourceVideoUrl?: string;
   onSubmit: (task: PendingGenerationTask) => void;
   onSelect: (model: Choice) => void; onClearReference: (source?: MediaKind) => void;
 }) {
@@ -113,10 +115,10 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
       setMetadata(undefined);
       return;
     }
-    if (source) return;
+    if (source || !sourceVideoUrl) return;
     const timeout = setTimeout(() => setMetadata({ id: referenceVideoId, seconds: 0, width: 0, height: 0 }), 30000);
     return () => clearTimeout(timeout);
-  }, [referenceVideoId, source]);
+  }, [referenceVideoId, sourceVideoUrl, source]);
   const [prompt, setPrompt] = useState('');
   const [ratio, setRatio] = useState(selected?.defaultRatio);
   const [durationChoice, setDuration] = useState(selected?.defaultDuration);
@@ -145,8 +147,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const frameOnly = h3 && frameMode !== 'reference';
   const frameCount = frameMode === 'first_last' ? 2 : 1;
   const frameLabel = (index: number) => index >= frameCount ? '多余图片' : frameMode === 'last_frame' || index === 1 ? '尾帧' : '首帧';
-  const reference = referenceId
-    ? buildReusableImageReferenceFromId(encodeURIComponent(referenceId)) : null;
+  const reference = referenceId ? buildReusableImageReferenceFromId(referenceId, '', sourceImageUrl || '') : null;
   const imageCount = images.items.length + Number(!!reference);
   const clipCount = clips.items.length + Number(!!referenceVideoId);
   const canTag = provider === 'meta' && (model.startsWith('muse-video-2.') || model === 'muse-image-2.0');
@@ -163,12 +164,16 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
   const editSeconds = referenceVideoId ? source?.seconds : clips.items[0]?.seconds;
   const tier = editing ? editTier(durations, editSeconds || 0) : durations.find(d => d.value === duration);
   const incompatible = (imageCount > 0 && !selected?.reference) || (clipCount > 0 && !selected?.videoReference);
-  const sourceError = !incompatible && limits && (
+  const linkError = referenceId && !sourceImageUrl
+    ? (sourceImageUrl === undefined ? '正在读取参考图…' : '参考图不可用，请移除后重新选择')
+    : referenceVideoId && !sourceVideoUrl
+      ? (sourceVideoUrl === undefined ? '正在读取参考视频…' : '参考视频不可用，请移除后重新选择') : '';
+  const sourceError = linkError || (!incompatible && limits && (
     referenceVideoId && !source ? '正在读取参考视频…'
       : clipCount > limits.videos ? '当前设置最多支持 ' + limits.videos + ' 段参考视频'
         : clipDurationError(limits, orderedClips) ||
           (source && !adjustable && videoSizeError(limits, source.width, source.height))
-  );
+  ));
   const cost = tier?.cost ?? selected?.cost;
   const maxImages = frameOnly ? frameCount : video && limits ? limits.images : imageReferenceLimit(provider, model, selected?.multiple);
   const inheritRatio = frameOnly || output?.inheritRatio || (!video && provider === 'xai' && imageCount === 1);
@@ -430,7 +435,10 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
           {(selected.reference || selected.videoReference || h3) && (
             <div className="flex flex-wrap items-start gap-3 sm:max-w-[45%]">
               {selected.reference && (!editing || imageCount > 0) && (
-                <ReferenceImageInput externalReference={reference}
+                reference && !sourceImageUrl ? (
+                  <button type="button" className="h-[68px] w-[84px] rounded-lg border text-xs"
+                    onClick={() => onClearReference('image')}>移除来源图片</button>
+                ) : <ReferenceImageInput externalReference={reference}
                   images={canTag || frameOnly ? images.items.map((item, i) => ({
                     ...item, label: frameOnly ? frameLabel(i + Number(!!reference)) : '@Image' + (i + 1 + Number(!!reference)),
                   })) : images.items}
@@ -444,7 +452,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, onSu
                   }} />
               )}
               {selected.videoReference && limits && (clipCount > 0 || (!frameOnly && (!limits.edit || !imageCount))) && (
-                <ReferenceVideoInput disabled={busy} sourceId={referenceVideoId} source={source} onMetadata={updateSource} onTrim={changeTrim}
+                <ReferenceVideoInput disabled={busy} sourceId={referenceVideoId} sourceUrl={sourceVideoUrl}
+                  source={source} onMetadata={updateSource} onTrim={changeTrim}
                   onClearSource={() => { setMetadata(undefined); onClearReference('video'); }}
                   clips={clips.items} limits={frameOnly ? { ...limits, videos: 0 } : limits} onRemove={clips.remove} onBusy={setReading}
                   onAdd={items => {

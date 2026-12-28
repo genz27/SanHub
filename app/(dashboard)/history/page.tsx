@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { readApiJson } from '@/lib/client-network';
+import { useMediaLinks } from '@/lib/use-media-links';
 import dynamic from 'next/dynamic';
 import { useSession } from 'next-auth/react';
 import {
@@ -107,14 +108,22 @@ function resolveTaskBadge(task: Task): Badge {
 }
 
 export default function HistoryPage() {
+  const { data } = useSession();
+  return <ViewerHistory key={data?.user.id} />;
+}
+
+function ViewerHistory() {
   const { data: session, update } = useSession();
-  const [generations, setGenerations] = useState<Generation[]>([]);
+  const [records, setGenerations] = useState<Generation[]>([]);
+  const { items: generations } = useMediaLinks(records);
   const [pendingTasks, setPendingTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<Generation | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = selectedId && generations.find(item => item.id === selectedId && item.resultUrl);
+  const view = useCallback((item: Generation) => setSelectedId(item.id), []);
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -304,7 +313,7 @@ export default function HistoryPage() {
     return () => window.removeEventListener('online', retry);
   }, [failed, loadHistory]);
 
-  const downloadFile = async (url: string, id: string, type: string) => {
+  const downloadFile = useCallback(async (url: string, id: string, type: string, downloadUrl?: string) => {
     if (!url) {
       toast({
         title: '下载失败',
@@ -317,16 +326,15 @@ export default function HistoryPage() {
     const extension = type.includes('video') ? 'mp4' : 'png';
     try {
       const { downloadAsset } = await import('@/lib/download');
-      await downloadAsset(url, `sanhub-${id}.${extension}`);
-    } catch (err) {
-      console.error('Download failed', err);
+      await downloadAsset(url, `sanhub-${id}.${extension}`, downloadUrl);
+    } catch {
       toast({
         title: '下载失败',
         description: '请稍后重试',
         variant: 'destructive',
       });
     }
-  };
+  }, []);
 
   // 删除失败记录
   const handleDeleteFailed = async () => {
@@ -380,6 +388,9 @@ export default function HistoryPage() {
       });
 
       // 刷新列表
+      setGenerations(current => current.filter(item => action === 'single' ? item.id !== id
+        : action === 'batch' ? !selectedIds.has(item.id) : false));
+      setSelectedId(null);
       setSelectedIds(new Set());
       setSelectMode(false);
       setPage(1);
@@ -649,7 +660,7 @@ export default function HistoryPage() {
                 selectedIds={selectedIds}
                 selectMode={selectMode}
                 onSelect={toggleSelect}
-                onView={setSelected}
+                onView={view}
                 onDownload={downloadFile}
                 onDelete={(id) => {
                   setShowDeleteConfirm({type: 'single', id});
@@ -689,8 +700,8 @@ export default function HistoryPage() {
           generation={selected}
           badge={resolveGenerationBadge(selected)}
           isVideo={isVideoType(selected)}
-          onClose={() => setSelected(null)}
-          onDownload={(url, id, type) => downloadFile(url, id, type)}
+          onClose={() => setSelectedId(null)}
+          onDownload={downloadFile}
         />
       )}
 

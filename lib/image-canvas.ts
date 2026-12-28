@@ -1,5 +1,3 @@
-import { toProxiedMediaUrl } from './client-media-url';
-
 export type CanvasPoint = {
   x: number;
   y: number;
@@ -95,8 +93,8 @@ export function clientPointToNormalized(
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
 
-  let x = (clientX - rect.left) / rect.width;
-  let y = (clientY - rect.top) / rect.height;
+  const x = (clientX - rect.left) / rect.width;
+  const y = (clientY - rect.top) / rect.height;
   if (options?.clamp) {
     return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
   }
@@ -161,9 +159,11 @@ export function canvasToFile(
 }
 
 export async function fetchImageAsFile(url: string, filename: string): Promise<File> {
-  const response = await fetch(toProxiedMediaUrl(url), {
+  const response = await fetch(url, {
     cache: 'no-store',
+    mode: 'cors',
     credentials: 'same-origin',
+    referrerPolicy: 'no-referrer',
   });
   if (!response.ok) {
     throw new Error('Failed to read image');
@@ -179,6 +179,8 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error('Failed to load image'));
+    if (/^https?:\/\//i.test(src)) image.crossOrigin = 'anonymous';
+    image.referrerPolicy = 'no-referrer';
     image.src = src;
   });
 }

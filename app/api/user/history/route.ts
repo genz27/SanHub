@@ -11,6 +11,7 @@ import type { Generation } from '@/types';
 import { getDailyLimitConfig } from '@/lib/db/system-config-daily-limit';
 import { getUserDailyUsage, type DailyUsageKind } from '@/lib/db/usage';
 import { checkRateLimit, RateLimitConfig } from '@/lib/rate-limit';
+import { withMediaLinks } from '@/lib/media-links';
 
 const HISTORY_KINDS = new Set<UserGenerationKindFilter>(['all', 'video', 'image']);
 const HISTORY_STATUSES = new Set<UserGenerationStatusFilter>([
@@ -104,7 +105,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        data: generations,
+        data: await withMediaLinks(generations, session.user.id),
         ...(pending ? { pending } : {}),
         ...(usageBundle ? { usage: usageBundle.usage, limits: usageBundle.limits } : {}),
         page,
@@ -116,7 +117,8 @@ export async function GET(request: NextRequest) {
       { 
         headers: {
           ...rateLimit.headers,
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+          'Vary': 'Cookie',
           'Pragma': 'no-cache',
         }
       }

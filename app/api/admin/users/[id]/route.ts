@@ -5,6 +5,7 @@ import { getUserGenerations } from '@/lib/db/generation-list-reads';
 import { getUserById } from '@/lib/db/user-session';
 import { getUserAdminRecord } from '@/lib/db/users';
 import { updateUser } from '@/lib/db/user-writes';
+import { withMediaLinks } from '@/lib/media-links';
 
 // 检查是否有管理权限（admin 或 moderator）
 function hasAdminAccess(role: string): boolean {
@@ -40,8 +41,8 @@ export async function GET(
         disabled: user.disabled,
         createdAt: user.createdAt,
       },
-      generations,
-    });
+      generations: await withMediaLinks(generations, session.user.id),
+    }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : '获取失败' },

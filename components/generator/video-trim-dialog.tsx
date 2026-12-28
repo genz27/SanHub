@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pause, Play, Scissors } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
+import { useVideoSource } from '@/components/ui/video-playback';
 import { PREVIEW_TOLERANCE_MS, type VideoTrim } from '@/lib/video-trim';
 
 type TrimDialogProps = {
@@ -50,7 +51,7 @@ function TimeControl({ label, ms, min, max, onChange }: {
 }
 
 export function VideoTrimDialog({ src, label, seconds, trim, minMs, maxMs, totalMs, otherMs, onCancel, onConfirm }: TrimDialogProps) {
-  const player = useRef<HTMLVideoElement | null>(null);
+  const { current: player, attach, source, renew } = useVideoSource(src, true);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
   const original = Math.max(minMs, Math.round(seconds * 1000));
@@ -60,16 +61,6 @@ export function VideoTrimDialog({ src, label, seconds, trim, minMs, maxMs, total
   const end = start + duration;
   const remaining = totalMs - otherMs - duration;
   const over = remaining < -PREVIEW_TOLERANCE_MS;
-
-  const attach = useCallback((node: HTMLVideoElement | null) => {
-    const previous = player.current;
-    if (previous && previous !== node) {
-      previous.pause();
-      previous.removeAttribute('src');
-      previous.load();
-    }
-    player.current = node;
-  }, []);
 
   // Stop at the selected boundary, even when timeupdate events arrive several frames apart.
   useEffect(() => {
@@ -88,7 +79,7 @@ export function VideoTrimDialog({ src, label, seconds, trim, minMs, maxMs, total
       cancelAnimationFrame(request);
       document.removeEventListener('visibilitychange', stop);
     };
-  }, [playing, end]);
+  }, [playing, end, player]);
 
   function seek(ms: number) {
     const video = player.current;
@@ -97,15 +88,19 @@ export function VideoTrimDialog({ src, label, seconds, trim, minMs, maxMs, total
     if (video.readyState) video.currentTime = ms / 1000;
   }
 
+  function play(video: HTMLVideoElement) {
+    video.muted = true;
+    void video.play().catch(error => {
+      if (video === player.current && error.name !== 'AbortError') setFailed(true);
+    });
+  }
+
   function preview() {
     const video = player.current;
     if (!video) return;
     if (!video.paused) return video.pause();
-    video.muted = true;
     video.currentTime = start / 1000;
-    void video.play().catch(error => {
-      if (video === player.current && error.name !== 'AbortError') setFailed(true);
-    });
+    play(video);
   }
 
   return (
@@ -116,11 +111,20 @@ export function VideoTrimDialog({ src, label, seconds, trim, minMs, maxMs, total
           <span>合计上限 {totalMs / 1000} 秒</span>
         </div>
         <div className="relative flex h-[clamp(6rem,calc(100dvh-30rem),15rem)] items-center justify-center overflow-hidden rounded-xl bg-black">
-          <video ref={attach} src={src} muted playsInline preload="metadata" disablePictureInPicture
+          <video ref={attach} src={source.url} muted playsInline preload="metadata" disablePictureInPicture
             className="h-full w-full object-contain" aria-label="选段预览"
-            onLoadedMetadata={event => { event.currentTarget.currentTime = start / 1000; }}
-            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-            onError={() => setFailed(true)} />
+            onLoadedMetadata={({ currentTarget }) => {
+              setFailed(false);
+              const inside = source.position * 1000 >= start && source.position * 1000 < end;
+              currentTarget.currentTime = inside ? source.position : start / 1000;
+              if (source.resume && inside && !document.hidden) play(currentTarget);
+            }}
+            onPlay={() => setPlaying(true)}
+            onPause={({ currentTarget }) => {
+              setPlaying(false);
+              if (currentTarget.paused) renew(currentTarget);
+            }}
+            onError={({ currentTarget }) => { if (!renew(currentTarget)) setFailed(true); }} />
           {failed && <p role="status" className="absolute p-3 text-center text-xs text-white/70">无法预览视频，仍可按时间选段</p>}
           <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
             <div className="h-full bg-white" style={{ marginLeft: start / original * 100 + '%', width: duration / original * 100 + '%' }} />
