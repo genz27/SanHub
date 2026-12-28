@@ -324,7 +324,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
     try {
       const options = {
         modelId: selected.id, prompt: prompt.trim(), aspectRatio: actualRatio,
-        duration: tier?.value, resolution: resolution || undefined, imageSize: custom || auto ? undefined : size,
+        duration: tier?.value, resolution: resolution || undefined, imageSize: custom ? undefined : size,
         size: custom ? requestedPixels : auto ? 'auto' : undefined,
         quality: quality || undefined, referenceImageUrl: reference?.sourceUrl,
         referenceVideoId: referenceVideoId || undefined,
@@ -512,7 +512,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
               {provider === 'meta' && '每边向上取整到 16 倍数后'}总像素 {pixelLimits.minPixels}–{pixelLimits.maxPixels}
             </span>
           </div>}
-          {!custom && !auto && selected.sizes && <OutputChoice label="尺寸" value={size || ''} onChange={setSize}
+          {!custom && !!selected.sizes?.length && <OutputChoice label="尺寸" value={size || ''} onChange={setSize}
             options={selected.sizes.map(s => ({ value: s, label: s }))} />}
           {video && !editing && <OutputChoice label="时长" value={duration || ''} options={durations}
             onChange={value => {
@@ -525,7 +525,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
             onChange={setResolution} options={output.resolutions.map(value => ({ value, label: value === '4k' ? '4K' : value }))} />}
           {h3 && actualRatio === 'adaptive' && <span className="text-xs text-muted-foreground">短边 {resolution === '2K' ? 1440 : 768}px</span>}
           {(dimensions || output?.resolutions.length === 1) && <span className="rounded-md border px-2 py-1 font-mono text-[11px] text-muted-foreground">
-            {!video && usesApproximateImageSize(provider, model) && '请求尺寸 '}
+            {!video && usesApproximateImageSize(provider, model) && (!size || size === '1K') && '请求尺寸 '}
             {dimensions?.replace('x', '×') || resolution}
           </span>}
           {cost != null && <span className="whitespace-nowrap text-xs text-muted-foreground">{cost} 积分</span>}

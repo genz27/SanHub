@@ -5,6 +5,7 @@ import { normalizePixelSize } from './image-sizing';
 import { modelBase, supportsProvider } from './media-providers';
 import { nativeApi } from './native-api';
 import { getImageModelWithChannel } from './db/image-catalog-runtime';
+import { readUpscaleKey } from './db/image-upscale';
 
 export type { ImageGenerateRequest } from './image-generator-shared';
 export { resolveImageTarget };
@@ -26,6 +27,17 @@ export async function generateImage(request: ImageGenerateRequest, resolved?: Co
   const config = resolved ?? await getImageModelWithChannel(request.modelId);
   if (!config) throw new Error('Unknown image model');
   const baseUrl = checkImageConfig(config);
+  if (!config.upscale) return generateNativeImage(request, config, baseUrl);
+  const { tiers, nativeSize } = config.upscale;
+  const tier = tiers.find(value => value === request.imageSize);
+  if (request.imageSize && request.imageSize !== '1K' && !tier) throw new Error('Unavailable image size');
+  const job = tier ? { tier, key: await readUpscaleKey(config.channel.id, tier) } : undefined;
+  const result = await generateNativeImage({ ...request, imageSize: nativeSize }, config, baseUrl);
+  const { finishImage } = await import('./runware-upscale');
+  return { ...result, url: await finishImage(result.url, job) };
+}
+
+async function generateNativeImage(request: ImageGenerateRequest, config: Config, baseUrl: string): Promise<GenerateResult> {
   const { model, channel, effectiveApiKey: apiKey } = config;
   const id = model.apiModel;
   const target = resolveImageTarget(id, model.resolutions, request.aspectRatio, request.imageSize);

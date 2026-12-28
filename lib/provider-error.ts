@@ -30,14 +30,14 @@ function safeText(raw: unknown, secrets: string[]): string {
     return '';
   }
   return value
-    .replace(/\b(?:sk-|AIza|gh[pousr]_|eyJ)[\w.+/-]+|[\w+/=-]{40,}|\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[redacted]')
+    .replace(/\b(?:sk-|rw_|AIza|gh[pousr]_|eyJ)[\w.+/-]+|[\w+/=-]{40,}|\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[redacted]')
     .replace(controls, ' ').trim().slice(0, 320);
 }
 
 function identifier(value: unknown, secrets: string[]) {
   const id = typeof value === 'number' ? String(value) : value;
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/.test(id)) return '';
-  if (secrets.some(secret => secret && id.includes(secret)) || /^(?:sk-|AIza|gh[pousr]_|eyJ)/i.test(id)) return '';
+  if (secrets.some(secret => secret && id.includes(secret)) || /^(?:sk-|rw_|AIza|gh[pousr]_|eyJ)/i.test(id)) return '';
   return id;
 }
 
@@ -113,6 +113,10 @@ export async function httpFailure(context: Context, response: Response) {
 // Keep known local failures distinct from errors on the provider connection.
 // Runtime errors can contain SQL, paths or signed URLs and must not be persisted.
 const localErrors = new Map([
+  ['Invalid PNG result', '图片处理失败，返回的格式或尺寸不符'],
+  ['Invalid image output', '图片处理失败，无法读取生成图'],
+  ['Image processing busy', '图片处理繁忙，请稍后再试'],
+  ['Unavailable image size', '所选尺寸已关闭，请刷新页面'],
   ['Media generation timed out', '查询进度 · 等待上游生成超时'],
   ['Missing video job ID', '提交生成 · 上游未返回视频任务编号'],
   ['Missing image in provider response', '图片生成 · 上游未返回图片内容'],

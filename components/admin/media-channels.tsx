@@ -13,6 +13,7 @@ import type { ImageModel, VideoModel } from '@/types';
 
 type Channel = {
   id: string; type: string; name: string; baseUrl: string; hasApiKey: boolean; enabled: boolean;
+  upscale2k?: boolean; upscale4k?: boolean; hasUpscaleKey?: boolean;
 };
 type Model = (ImageModel | VideoModel) & { hasApiKey: boolean };
 type Save = (url: string, method: string, body?: object) => void;
@@ -80,6 +81,34 @@ function Actions({ existing, remove, busy }: { existing?: string; remove: () => 
   </div>;
 }
 
+function UpscaleFields({ channel }: { channel?: Channel }) {
+  const [two, setTwo] = useState(!!channel?.upscale2k);
+  const [four, setFour] = useState(!!channel?.upscale4k);
+  const [clear, setClear] = useState(false);
+  return <fieldset className="space-y-3 rounded-xl border border-border/70 p-4">
+    <legend className="px-1 font-medium">自动超分</legend>
+    <div className="flex items-center gap-5">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" name="upscale2k" disabled={clear} checked={two} onChange={e => setTwo(e.target.checked)} />2K
+      </label>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" name="upscale4k" disabled={clear} checked={four} onChange={e => setFour(e.target.checked)} />4K
+      </label>
+      <span className="ml-auto text-xs text-muted-foreground">PNG</span>
+    </div>
+    <p className="text-xs leading-5 text-muted-foreground">仅补充 1K 模型的尺寸选项。选择高清时将生成图交给 Runware 处理，按实际用量付费。</p>
+    <label className="block">Runware API Key
+      <input className={input} name="upscaleApiKey" type="password" autoComplete="new-password" disabled={clear}
+        required={(two || four) && !channel?.hasUpscaleKey} maxLength={131}
+        placeholder={channel?.hasUpscaleKey ? '已配置，留空保留原值' : 'rw_…'} />
+    </label>
+    {channel?.hasUpscaleKey && <label className="flex items-center gap-2 text-xs">
+      <input type="checkbox" name="clearUpscaleKey" checked={clear}
+        onChange={e => setClear(e.target.checked)} />清除超分密钥并关闭两个档位
+    </label>}
+  </fieldset>;
+}
+
 function ChannelEditor({ kind, channel, save, busy }: {
   kind: MediaKind; channel?: Channel; save: Save; busy: boolean;
 }) {
@@ -94,6 +123,11 @@ function ChannelEditor({ kind, channel, save, busy }: {
           !confirm('地址已更改。确认允许新地址接收原有密钥？')) return;
       save(path, channel ? 'PUT' : 'POST', {
         ...fields, type, id: channel?.id, name: String(form.get('name')).trim(), enabled: form.has('enabled'),
+        ...(kind === 'image' && {
+          upscale2k: form.has('upscale2k'), upscale4k: form.has('upscale4k'),
+          upscaleApiKey: String(form.get('upscaleApiKey') || '').trim() || undefined,
+          clearUpscaleKey: form.has('clearUpscaleKey'),
+        }),
       });
     } catch (error) { report(error); }
   }}>
@@ -114,6 +148,7 @@ function ChannelEditor({ kind, channel, save, busy }: {
       <input name="name" className={input} required defaultValue={channel?.name} placeholder={providers[type].label} />
     </label>
     <Credentials key={type} record={channel} provider={type} />
+    {kind === 'image' && <UpscaleFields key={'upscale-' + type} channel={channel} />}
     <Actions existing={channel && (channel.enabled ? 'on' : 'off')} busy={busy} remove={() => {
       if (confirm('确认删除此渠道及其所有模型？')) save(path + '?id=' + channel?.id, 'DELETE');
     }} />

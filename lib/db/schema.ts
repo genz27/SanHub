@@ -352,17 +352,34 @@ export async function initializeDatabase(): Promise<void> {
   return initializing;
 }
 
+// Keep application extensions separate from the historical MariaDB import schema.
+async function ensureImageUpscaleTable(db: DatabaseAdapter) {
+  const lock = isPostgres()
+    ? "SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('sanhub.schema'));"
+    : '';
+  await db.execute(`${lock}
+    CREATE TABLE IF NOT EXISTS image_channel_upscale (
+      channel_id VARCHAR(36) PRIMARY KEY,
+      tier_2k SMALLINT NOT NULL DEFAULT 0,
+      tier_4k SMALLINT NOT NULL DEFAULT 0,
+      sealed_key TEXT NOT NULL,
+      FOREIGN KEY (channel_id) REFERENCES image_channels(id) ON DELETE CASCADE
+    )`);
+}
+
 async function doInitializeDatabase(): Promise<void> {
   if (initialized) return;
 
   const db = getAdapter();
   if (isPostgres()) {
     await createPostgresSchema(db);
+    await ensureImageUpscaleTable(db);
     await ensureSystemConfigRow(db);
     initialized = true;
     return;
   }
   if (await hasLegacyMigrationsApplied(db)) {
+    await ensureImageUpscaleTable(db);
     await ensureSystemConfigRow(db);
     await ensureGenerationTypeEnum(db);
     await createGenerationReferenceAssetsTable(db);
@@ -372,6 +389,7 @@ async function doInitializeDatabase(): Promise<void> {
   }
 
   await initializeImageChannelsTablesInternal(db);
+  await ensureImageUpscaleTable(db);
   await initializeVideoChannelsTablesInternal(db);
 
   const statements = CREATE_TABLES_SQL.split(';').filter((s) => s.trim());

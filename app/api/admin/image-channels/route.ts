@@ -1,4 +1,5 @@
 import { safeRecord, validEndpoint } from '@/lib/admin-media';
+import { upscaleSettings, UpscaleSettingsError } from '@/lib/db/image-upscale';
 import { supportsProvider } from '@/lib/media-providers';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
     }
 
     const channels = await getImageChannels();
-    return NextResponse.json({ success: true, data: channels.map(safeRecord) });
+    return NextResponse.json({ success: true, data: channels.map(safeRecord) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[API] Get image channels error:', error);
     return NextResponse.json(
@@ -62,15 +63,12 @@ export async function POST(request: NextRequest) {
       baseUrl: baseUrl || '',
       apiKey: apiKey || '',
       enabled: enabled !== false,
-    });
+    }, upscaleSettings(body));
 
     return NextResponse.json({ success: true, data: safeRecord(channel) });
   } catch (error) {
-    console.error('[API] Create image channel error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : '创建失败' },
-      { status: 500 }
-    );
+    if (error instanceof UpscaleSettingsError) return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: '创建失败' }, { status: 500 });
   }
 }
 
@@ -97,25 +95,23 @@ export async function PUT(request: NextRequest) {
       (updates as { type?: ChannelType }).type = normalizedType;
     }
 
+    const current = await getImageChannel(id);
+    if (!current) return NextResponse.json({ error: '渠道不存在' }, { status: 404 });
     if (updates.baseUrl !== undefined || updates.type !== undefined) {
-      const current = await getImageChannel(id);
-      if (!current || !validEndpoint(updates.type ?? current.type, updates.baseUrl ?? current.baseUrl)) {
+      if (!validEndpoint(updates.type ?? current.type, updates.baseUrl ?? current.baseUrl)) {
         return NextResponse.json({ error: 'Invalid API endpoint' }, { status: 400 });
       }
     }
 
-    const channel = await updateImageChannel(id, updates);
+    const channel = await updateImageChannel(id, updates, upscaleSettings(body, current.hasUpscaleKey));
     if (!channel) {
       return NextResponse.json({ error: '渠道不存在' }, { status: 404 });
     }
 
     return NextResponse.json({ success: true, data: safeRecord(channel) });
   } catch (error) {
-    console.error('[API] Update image channel error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : '更新失败' },
-      { status: 500 }
-    );
+    if (error instanceof UpscaleSettingsError) return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: '更新失败' }, { status: 500 });
   }
 }
 
