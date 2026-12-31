@@ -203,6 +203,7 @@ export type ChannelType =
 // Video channel types (for /admin/video-channels)
 export type VideoChannelType =
   | 'minimax'
+  | 'meaicc'
   | 'meta'
   | 'gemini'
   | 'vertex'

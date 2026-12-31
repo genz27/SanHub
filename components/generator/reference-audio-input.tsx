@@ -3,14 +3,15 @@
 import { useRef, useState } from 'react';
 import { AudioLines, Pause, Play, Plus, X } from 'lucide-react';
 import { H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS, H3_MAX_AUDIOS } from '@/lib/minimax-limits';
+import { MAX_AUDIO_UPLOADS, MAX_VIDEO_INPUT_BYTES } from '@/lib/video-references';
 import { toast } from '@/components/ui/toaster';
 import type { Clip } from './reference-video-input';
 
 const audioTypes = ['audio/mpeg', 'audio/mp3', 'audio/x-mp3', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave'];
 
-async function readAudio(file: File): Promise<Clip> {
-  if (!file.size || !audioTypes.includes(file.type) || file.size > H3_MAX_AUDIO_BYTES) {
-    throw new Error('请使用不超过 15 MiB 的 MP3 或 WAV 音频');
+async function readAudio(file: File, h3: boolean): Promise<Clip> {
+  if (!file.size || !audioTypes.includes(file.type) || file.size > (h3 ? H3_MAX_AUDIO_BYTES : MAX_VIDEO_INPUT_BYTES)) {
+    throw new Error(h3 ? '请使用不超过 15 MiB 的 MP3 或 WAV 音频' : '请使用不超过 100 MB 的 MP3 或 WAV 音频');
   }
   const preview = URL.createObjectURL(file);
   const audio = document.createElement('audio');
@@ -24,7 +25,8 @@ async function readAudio(file: File): Promise<Clip> {
       audio.onerror = fail;
       audio.src = preview;
     });
-    if (!Number.isFinite(seconds) || seconds < 2 || seconds > H3_MAX_AUDIO_SECONDS) {
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('无法读取音频时长，请检查文件格式');
+    if (h3 && (seconds < 2 || seconds > H3_MAX_AUDIO_SECONDS)) {
       throw new Error('参考音频每段须为 2–15 秒');
     }
     return { file, preview, seconds };
@@ -39,24 +41,26 @@ async function readAudio(file: File): Promise<Clip> {
   }
 }
 
-export function ReferenceAudioInput({ items, onAdd, onRemove, onBusy }: {
+export function ReferenceAudioInput({ items, onAdd, onRemove, onBusy, h3 }: {
+  h3: boolean;
   items: Clip[]; onAdd: (items: Clip[]) => boolean;
   onRemove: (index: number) => void; onBusy: (value: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const [playing, setPlaying] = useState('');
+  const maxAudios = h3 ? H3_MAX_AUDIOS : MAX_AUDIO_UPLOADS;
   async function receive(files: File[]) {
     if (busy.current || !files.length || input.current?.matches(':disabled')) return;
-    if (files.length + items.length > H3_MAX_AUDIOS) {
-      toast({ title: '最多添加 3 段参考音频', variant: 'destructive' });
+    if (files.length + items.length > maxAudios) {
+      toast({ title: '最多添加 ' + maxAudios + ' 段参考音频', variant: 'destructive' });
       return;
     }
     busy.current = true;
     onBusy(true);
     const pending: Clip[] = [];
     try {
-      for (const file of files) pending.push(await readAudio(file));
+      for (const file of files) pending.push(await readAudio(file, h3));
       if (input.current && onAdd([...items, ...pending])) return;
     } catch (error) {
       toast({ title: error instanceof Error ? error.message : '音频读取失败', variant: 'destructive' });
@@ -89,12 +93,12 @@ export function ReferenceAudioInput({ items, onAdd, onRemove, onBusy }: {
             className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full border bg-card"><X size={13} /></button>
         </div>
       ))}
-      {items.length < H3_MAX_AUDIOS && (
+      {items.length < maxAudios && (
         <button type="button" onClick={() => input.current?.click()}
           className="flex h-[68px] w-[84px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-border/70 text-foreground/60 hover:border-foreground/50">
           {items.length ? <Plus size={18} /> : <AudioLines size={18} />}
           <span className="mt-1 text-[10px]">参考音频</span>
-          <span className="text-[9px]">MP3 / WAV · 2–15s</span>
+          <span className="text-[9px]">MP3 / WAV{h3 && ' · 2–15s'}</span>
         </button>
       )}
     </div>

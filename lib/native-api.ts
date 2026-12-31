@@ -5,6 +5,7 @@ import { httpFailure, ProviderError, providerException, type ProviderStage } fro
 import { getNextApiKey } from './image-generator-shared';
 
 type Connection = { id: string; type: string; baseUrl: string; apiKey: string };
+export const MEAICC_POLL_MS = 20_000;
 
 export function nativeApi(channel: Connection, kind: MediaKind, prompt?: string) {
   const { type } = channel;
@@ -19,6 +20,7 @@ export function nativeApi(channel: Connection, kind: MediaKind, prompt?: string)
   function context(url: string, body?: object, readOnly = false) {
     const path = new URL(url).pathname;
     const stage: ProviderStage = body ? (readOnly ? 'status' : 'submit')
+      : type === 'meaicc' && url.startsWith(base + '/videos/') ? 'status'
       : path.endsWith('/models') ? 'models'
         : path.endsWith('/content') ? 'content' : 'status';
     return { provider: type, kind, stage, secrets };
@@ -44,7 +46,10 @@ export function nativeApi(channel: Connection, kind: MediaKind, prompt?: string)
     });
     // Never replay creation after an ambiguous timeout or a failed status read.
     const info = context(url, body, readOnly);
-    const response = await fetchWithRetry(fetch, url, init, { attempts: body && !readOnly ? 1 : 3 })
+    const retry = type === 'meaicc' && info.stage === 'status' && !body
+      ? { minDelayMs: MEAICC_POLL_MS, baseDelayMs: 25_000, maxDelayMs: 120_000 }
+      : { attempts: body && !readOnly ? 1 : 3 };
+    const response = await fetchWithRetry(fetch, url, init, retry)
       .catch(error => { throw providerException(info, error); });
     if (!response.ok) throw await httpFailure(info, response);
     if (info.stage === 'content' && /json|text\/html/i.test(response.headers.get('content-type') ?? '')) {
@@ -62,7 +67,8 @@ export function nativeApi(channel: Connection, kind: MediaKind, prompt?: string)
     const data = unwrapTask && !envelope?.error && envelope?.success !== false ? envelope?.task ?? envelope : envelope;
     if (!data || typeof data !== 'object') throw new ProviderError(info, '上游返回了无效的数据结构', response);
     const status = String(data.status ?? data.task_status).toLowerCase();
-    if (data.error || data.success === false || ['failed', 'cancelled', 'canceled', 'expired', 'error'].includes(status)) {
+    if (data.error || data.success === false || ['failed', 'cancelled', 'canceled', 'expired', 'error'].includes(status) ||
+        (type === 'meaicc' && /^failed\s*[:：]/.test(status))) {
       throw new ProviderError(info, '上游任务失败，未提供具体原因', response, data);
     }
     return data;

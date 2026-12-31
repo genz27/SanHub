@@ -1,6 +1,7 @@
 export interface RetryOptions {
   attempts?: number;
   baseDelayMs?: number;
+  minDelayMs?: number;
   maxDelayMs?: number;
   retryOnStatuses?: number[];
 }
@@ -82,6 +83,7 @@ export async function fetchWithRetry<TInput, TInit extends object, TResponse ext
 ): Promise<TResponse> {
   const attempts = Math.max(1, options.attempts ?? DEFAULT_ATTEMPTS);
   const baseDelayMs = Math.max(0, options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS);
+  const minDelayMs = Math.max(0, options.minDelayMs ?? 0);
   const maxDelayMs = Math.max(baseDelayMs, options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS);
 
   let lastError: unknown;
@@ -97,11 +99,13 @@ export async function fetchWithRetry<TInput, TInit extends object, TResponse ext
       }
 
       lastResponse = response;
-      const retryAfterMs = response.status === 429 ? getRetryAfterMs(response) : null;
+      const retryAfterMs = response.status === 429 || (minDelayMs && response.status === 503) ? getRetryAfterMs(response) : null;
+      // Never truncate a provider's requested delay into a shorter retry.
+      if (retryAfterMs && retryAfterMs > (options.maxDelayMs ?? 2_147_483_647)) return response;
       await drainResponse(response);
 
       const delayMs = retryAfterMs ?? getBackoffDelay(attempt, baseDelayMs, maxDelayMs);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise((resolve) => setTimeout(resolve, Math.max(minDelayMs, delayMs)));
       continue;
     } catch (error) {
       lastError = error;
@@ -109,7 +113,7 @@ export async function fetchWithRetry<TInput, TInit extends object, TResponse ext
         throw error;
       }
       const delayMs = getBackoffDelay(attempt, baseDelayMs, maxDelayMs);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise((resolve) => setTimeout(resolve, Math.max(minDelayMs, delayMs)));
     }
   }
 

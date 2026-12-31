@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { formatUploadLimit, MAX_VIDEO_INPUT_BYTES, videoSizeError, type VideoLimits } from './video-references';
+import { formatUploadLimit, MAX_AUDIO_UPLOADS, MAX_VIDEO_INPUT_BYTES, videoSizeError, type VideoLimits } from './video-references';
 import { MAX_REFERENCE_BYTES, validReference, type ReferenceImage } from './media-input';
-import { H3_MAX_AUDIOS } from './minimax-limits';
 import { canTrimVideo, type VideoTrim } from './video-trim';
 
 export class VideoInputError extends Error {}
@@ -31,7 +30,7 @@ export function parseVideoTrims(value: unknown, count: number, limits: VideoLimi
 // The app accepts inline JPEG, PNG and WebP images. Read the header without
 // rasterising high-resolution images into application memory.
 export function validateVideoImages(provider: string, files: ReferenceImage[]) {
-  if ((provider !== 'meta' && provider !== 'minimax') || !files.length) return;
+  if (!['meta', 'minimax', 'meaicc'].includes(provider) || !files.length) return;
   const sizeOf: (bytes: Buffer) => { width: number; height: number; type: string } = require('next/dist/compiled/image-size');
   for (const file of files) {
     let image;
@@ -49,7 +48,7 @@ export function validateVideoImages(provider: string, files: ReferenceImage[]) {
           ratio < 0.4 || ratio > 2.5) {
         throw new VideoInputError('MiniMax 参考图每边须为 256–5760 像素，宽高比为 0.4–2.5');
       }
-    } else if (![image.width, image.height].every(side => Number.isInteger(side) && side >= 16 && side <= 16384)) {
+    } else if (provider === 'meta' && ![image.width, image.height].every(side => Number.isInteger(side) && side >= 16 && side <= 16384)) {
       throw new VideoInputError('Meta 视频参考图的宽和高须为 16–16,384 像素');
     }
   }
@@ -102,7 +101,7 @@ export async function videoSubmission(request: Request, maxVideos = 5) {
   const images = form.getAll('files');
   const videos = form.getAll('referenceVideos');
   const audios = form.getAll('referenceAudios');
-  if (images.length > 20 || videos.length > maxVideos || audios.length > H3_MAX_AUDIOS ||
+  if (images.length > 20 || videos.length > maxVideos || audios.length > MAX_AUDIO_UPLOADS ||
       videos.some(value => !(value instanceof Blob)) || audios.some(value => !(value instanceof Blob))) {
     throw new Error('Invalid reference uploads');
   }

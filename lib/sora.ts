@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { frameModes, H3_MODEL, H3_MAX_ASSETS, H3_MAX_AUDIOS, H3_MAX_BODY_BYTES } from './minimax-limits';
 import { generateMinimaxVideo } from './minimax-video';
+import { generateMeaiccVideo } from './meaicc-video';
+import { meaiccBucket, type StoredImages } from './meaicc-media';
 import type { SoraGenerateRequest } from '@/types';
 import { getVideoModelWithChannel } from './db/video-catalog-runtime';
 import { modelBase, supportsProvider } from './media-providers';
-import { videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits } from './video-references';
+import { MAX_AUDIO_UPLOADS, meaiccFrameModes, videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits } from './video-references';
 import { appendImage, googleInteraction, imageBytes, imageUrl, nativeApi, waitForMedia } from './native-api';
 
 type VideoConfig = NonNullable<Awaited<ReturnType<typeof getVideoModelWithChannel>>>;
@@ -53,12 +55,24 @@ export function resolveVideoOptions(config: VideoConfig, request: Partial<SoraGe
   if (!duration || !/^[1-9]\d*s?$/.test(duration.value) || !Number.isSafeInteger(duration.cost) || duration.cost < 0) {
     throw new Error('Invalid video duration or price');
   }
-  const { files = [], referenceVideos = [] } = request;
+  const { files = [], referenceVideos = [], referenceAudios = [] } = request;
   const h3 = channel.type === 'minimax';
-  if (!h3 && (request.referenceAudios?.length || request.frameMode !== undefined || request.generateAudio !== undefined)) {
+  const meaicc = channel.type === 'meaicc';
+  if ((!h3 && request.generateAudio !== undefined) ||
+      (!h3 && !meaicc && (referenceAudios.length || request.frameMode !== undefined))) {
     throw new Error('Unsupported video reference options');
   }
-  const { frameMode = h3 ? 'reference' : undefined, generateAudio = h3 ? true : undefined } = request;
+  const { frameMode = h3 || meaicc ? 'reference' : undefined, generateAudio = h3 ? true : undefined } = request;
+  if (meaicc) {
+    if (!request.prompt?.trim()) throw new Error('Missing video prompt');
+    if (!meaiccFrameModes.some(mode => mode === frameMode) || referenceAudios.length > MAX_AUDIO_UPLOADS) {
+      throw new Error('Invalid Seedance reference options');
+    }
+    if (frameMode !== 'reference' && (files.length !== (frameMode === 'first_last' ? 2 : 1) ||
+        referenceVideos.length || referenceAudios.length)) {
+      throw new Error('请按模式提供首帧或首尾帧图片，不能混入其他素材');
+    }
+  }
   const limits = videoReferenceLimits(channel.type, model.apiModel, duration.value);
   if (files.length > limits.images || referenceVideos.length > limits.videos ||
       (referenceVideos.length && limits.edit && files.length)) throw new Error('Unsupported video references');
@@ -85,14 +99,24 @@ export function resolveVideoOptions(config: VideoConfig, request: Partial<SoraGe
   }
   const resolution = request.resolution ?? (options.defaultResolution || undefined);
   const h3Body = h3 ? minimaxBody(request, seconds, ratio, resolution ?? options.defaultResolution) : undefined;
-  return { baseUrl, ratio, seconds, duration, resolution, inheritRatio: options.inheritRatio, frameMode, generateAudio, h3Body };
+  const inheritRatio = options.inheritRatio || (meaicc && frameMode !== 'reference' && request.aspectRatio === undefined);
+  return { baseUrl, ratio, seconds, duration, resolution, inheritRatio, frameMode, generateAudio, h3Body };
+}
+
+export async function prepareVideoOptions(config: VideoConfig, request: Partial<SoraGenerateRequest>) {
+  const options = resolveVideoOptions(config, request);
+  if (config.channel.type === 'meaicc' && (request.files?.length || request.referenceVideos?.length || request.referenceAudios?.length)) {
+    await meaiccBucket();
+  }
+  return options;
 }
 
 export async function generateNativeVideo(
   request: SoraGenerateRequest,
   onProgress?: (progress: number) => void,
   resolved?: VideoConfig,
-  ownerId?: string
+  ownerId?: string,
+  stored?: StoredImages
 ) {
   const config = resolved ?? (request.modelId ? await getVideoModelWithChannel(request.modelId) : null);
   if (!config) throw new Error('Unknown video model');
@@ -105,6 +129,13 @@ export async function generateNativeVideo(
 
   if (h3Body) {
     return { ...result(''), content: await generateMinimaxVideo(api, h3Body, onProgress) };
+  }
+
+  if (api.type === 'meaicc') {
+    const content = await generateMeaiccVideo(api, request, {
+      duration: seconds, resolution: resolution!, ratio: inheritRatio ? undefined : ratio,
+    }, onProgress, stored);
+    return { ...result(''), content };
   }
 
   if (api.type === 'vertex' && model.startsWith('veo-')) {
