@@ -3,7 +3,7 @@ import { withMeaiccMedia, type StoredImages } from './meaicc-media';
 import { MEAICC_POLL_MS, waitForMedia, type NativeApi } from './native-api';
 import { openExternalMedia } from './protected-media';
 import { ProviderError } from './provider-error';
-import { MEAICC_MODEL } from './video-references';
+import { meaiccProfile } from './meaicc-models';
 
 function failure(stage: 'status' | 'content', message: string, response?: Response) {
   return new ProviderError({ provider: 'meaicc', kind: 'video', stage, secrets: [] }, message, response);
@@ -44,14 +44,16 @@ async function download(url: string) {
 }
 
 export async function generateMeaiccVideo(
-  api: NativeApi, request: SoraGenerateRequest,
+  api: NativeApi, model: string, request: SoraGenerateRequest,
   parameters: { resolution: string; duration: number; ratio?: string },
   onProgress?: (progress: number) => void, stored?: StoredImages
 ) {
   const endpoint = api.base + '/videos';
-  const url = await withMeaiccMedia(request, stored, async media => {
+  // Kling expects the two ordered frames as ordinary reference images.
+  const input = meaiccProfile(model)?.pairOnly ? { ...request, frameMode: 'reference' as const } : request;
+  const url = await withMeaiccMedia(input, stored, async media => {
     const job = await api.json(endpoint, {
-      model: MEAICC_MODEL,
+      model,
       input: { prompt: request.prompt, ...(media.length ? { media } : {}) },
       parameters,
     });

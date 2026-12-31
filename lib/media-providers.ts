@@ -1,5 +1,6 @@
 import { H3_MODEL } from './minimax-limits';
-import { MEAICC_MODEL, videoOutputOptions, videoReferenceLimits } from './video-references';
+import { videoOutputOptions, videoReferenceLimits } from './video-references';
+import { MEAICC_MODEL, meaiccModels, meaiccProfile } from './meaicc-models';
 import { checkImageProvider, withImageCapabilities } from './image-capabilities';
 import type { ChannelType, VideoChannelType } from '@/types';
 
@@ -47,7 +48,7 @@ export const providers: Record<string, Provider> = {
   modelscope: { label: 'ModelScope', baseUrl: 'https://api-inference.modelscope.cn/v1', image: [] },
   gitee: { label: 'Moark (Gitee AI)', baseUrl: 'https://api.moark.com/v1', image: ['Kolors'] },
   minimax: { label: 'MiniMax H3 V2', baseUrl: 'https://h3.aigpu.cn/v2', video: [H3_MODEL] },
-  meaicc: { label: 'Meaicc · Seedance 2.0', baseUrl: 'https://api.meaicc.com/v1', video: [MEAICC_MODEL] },
+  meaicc: { label: 'Meaicc · 视频', baseUrl: 'https://api.meaicc.com/v1', video: meaiccModels },
   'openai-video': { label: 'OpenAI Videos (custom API)', baseUrl: '', video: [] },
 };
 
@@ -78,8 +79,14 @@ export function apiBase(type: string, value: string): string {
   return /\/v1(?:beta)?$/.test(base) ? base : base + '/' + version;
 }
 
-export function modelKind(id: string): MediaKind | 'other' | undefined {
-  if (id === MEAICC_MODEL) return 'video';
+// Additional catalog names can also be aliases on existing custom channels.
+// The original dedicated ID retains its previous protocol restriction.
+export function matchesMeaiccProtocol(type: string, id: string) {
+  return type === 'meaicc' ? !!meaiccProfile(id) : id !== MEAICC_MODEL;
+}
+
+export function modelKind(id: string, type?: string): MediaKind | 'other' | undefined {
+  if (id === MEAICC_MODEL || ((!type || type === 'meaicc') && meaiccProfile(id))) return 'video';
   if (id.toLowerCase() === H3_MODEL.toLowerCase()) return 'video';
   if (/^(?:muse-video|grok-imagine-video|gemini-omni|veo-|sora-)|-video(?:-|$)/i.test(id)) return 'video';
   if (/image|nano-banana|^dall-e|(?:^|\/)flux|kolors|stable-diffusion/i.test(id)) return 'image';
@@ -88,7 +95,7 @@ export function modelKind(id: string): MediaKind | 'other' | undefined {
 
 export function modelBase(type: string, kind: MediaKind, baseUrl: string, model: string) {
   if (typeof model !== 'string') throw new Error('Invalid model ID');
-  const detected = modelKind(model);
+  const detected = modelKind(model, type);
   if (!supportsProvider(type, kind) || !model || model.length > 200 || model.trim() !== model ||
       (detected && detected !== kind) || /[\s?#\\]/.test(model) || model === '.' || model === '..') {
     throw new Error('Unsupported media model');
@@ -102,7 +109,7 @@ export function modelBase(type: string, kind: MediaKind, baseUrl: string, model:
     throw new Error('Configure a Google Cloud Veo channel');
   }
   if (kind === 'video') {
-    if ((type === 'meaicc') !== (model === MEAICC_MODEL) ||
+    if (!matchesMeaiccProtocol(type, model) ||
         (type === 'minimax' && model !== H3_MODEL) ||
         (model.toLowerCase() === H3_MODEL.toLowerCase() && type !== 'minimax' && type !== 'openai-video') ||
         (model.startsWith('muse-video-') && type !== 'meta') ||

@@ -76,7 +76,7 @@ export function boundedVideoBody(request: Request) {
   return new Response(stream, { headers: { 'Content-Type': request.headers.get('content-type') || '' } });
 }
 
-export async function videoSubmission(request: Request, maxVideos = 5) {
+export async function videoSubmission(request: Request, limits: number | { images: number; videos: number; audios: number } = 5) {
   const body = boundedVideoBody(request);
   if (!body.headers.get('content-type')?.includes('multipart/form-data')) {
     const data = await body.json();
@@ -101,7 +101,8 @@ export async function videoSubmission(request: Request, maxVideos = 5) {
   const images = form.getAll('files');
   const videos = form.getAll('referenceVideos');
   const audios = form.getAll('referenceAudios');
-  if (images.length > 20 || videos.length > maxVideos || audios.length > MAX_AUDIO_UPLOADS ||
+  const max = typeof limits === 'number' ? { videos: limits, images: 20, audios: MAX_AUDIO_UPLOADS } : limits;
+  if (images.length > max.images || videos.length > max.videos || audios.length > max.audios ||
       videos.some(value => !(value instanceof Blob)) || audios.some(value => !(value instanceof Blob))) {
     throw new Error('Invalid reference uploads');
   }

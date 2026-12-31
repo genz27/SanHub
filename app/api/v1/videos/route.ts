@@ -6,7 +6,8 @@ import { prepareVideoOptions } from '@/lib/sora';
 import { boundedVideoBody, videoReferenceDigest } from '@/lib/video-upload';
 import { serviceVideoReferences } from '@/lib/v1-video-references';
 import { H3_MODEL, h3Ratios, minimaxOutput } from '@/lib/minimax-limits';
-import { meaiccRatios, MUSE_VIDEO_SIZES, videoRatio } from '@/lib/video-references';
+import { meaiccOutput, meaiccProfile } from '@/lib/meaicc-models';
+import { MUSE_VIDEO_SIZES, videoRatio } from '@/lib/video-references';
 import { runVideo } from '@/lib/video-task';
 import { buildErrorResponse } from '@/lib/v1';
 import { requireApiKey, SERVICE_OWNER, serviceModels, videoStatus } from '@/lib/v1-media';
@@ -58,17 +59,17 @@ export async function POST(request: NextRequest) {
   if (('duration' in body && 'seconds' in body) || ('ratio' in body && 'size' in body)) {
     return buildErrorResponse('Conflicting video parameters', 400);
   }
-  if ('resolution' in body && (typeof body.resolution !== 'string' || (!h3 && body.resolution !== '720p'))) {
+  if ('resolution' in body && (typeof body.resolution !== 'string' || (!h3 && !meaicc && body.resolution !== '720p'))) {
     return buildErrorResponse('Invalid resolution', 400);
   }
   const size = body.size;
-  const sizes = config.channel.type === 'meta' || meaicc ? MUSE_VIDEO_SIZES : { '16:9': '1280x720', '9:16': '720x1280' };
-  const output = h3 && size !== undefined ? minimaxOutput(size) : undefined;
-  if (h3 && size !== undefined && (!output || ('resolution' in body && body.resolution !== output.resolution))) {
-    return buildErrorResponse('Invalid H3 size or conflicting resolution', 400);
+  const sizes = config.channel.type === 'meta' ? MUSE_VIDEO_SIZES : { '16:9': '1280x720', '9:16': '720x1280' };
+  const output = size === undefined ? undefined : h3 ? minimaxOutput(size) : meaicc ? meaiccOutput(model.apiModel, size) : undefined;
+  if ((h3 || meaicc) && size !== undefined && (!output || ('resolution' in body && body.resolution !== output.resolution))) {
+    return buildErrorResponse('Invalid size or conflicting resolution', 400);
   }
   const ratio = 'ratio' in body ? body.ratio : output?.ratio ?? Object.entries(sizes).find(([, pixels]) => pixels === size)?.[0];
-  const ratios = h3 ? [...h3Ratios, 'adaptive'] : meaicc ? meaiccRatios : Object.keys(sizes);
+  const ratios = h3 ? [...h3Ratios, 'adaptive'] : meaicc ? meaiccProfile(model.apiModel)?.ratios ?? [] : Object.keys(sizes);
   if (('size' in body || 'ratio' in body) && !ratios.includes(ratio)) {
     return buildErrorResponse('Invalid size or ratio', 400);
   }

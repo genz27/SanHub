@@ -8,7 +8,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getVideoModelWithChannel } from '@/lib/db/video-catalog-runtime';
 import { admitGeneration, validRequestId } from '@/lib/db/generation-client-request';
-import { MAX_REFERENCE_BYTES, validReference } from '@/lib/media-input';
+import { MAX_REFERENCE_BYTES, MAX_STORED_REFERENCE_IMAGES, validReference } from '@/lib/media-input';
 import { runVideo } from '@/lib/video-task';
 import { getRateLimitConfig } from '@/lib/db/system-config-rate-limit';
 import { checkRateLimit } from '@/lib/rate-limit';
@@ -37,7 +37,8 @@ export async function POST(request: NextRequest) {
     if (!rate.allowed) {
       return NextResponse.json({ error: 'Too many requests' }, { status: 429, headers: rate.headers });
     }
-    const upload = await videoSubmission(request).catch(error => {
+    // The multipart parser runs before model lookup. Enforce the selected profile below.
+    const upload = await videoSubmission(request, { images: MAX_STORED_REFERENCE_IMAGES, videos: 10, audios: 10 }).catch(error => {
       if (error instanceof VideoInputError) throw error;
       return null;
     });
@@ -91,9 +92,10 @@ export async function POST(request: NextRequest) {
     let prepared;
     let referenceAudios;
     try {
-      referenceAudios = await readReferenceAudios(audios, config.channel.type);
       validateVideoImages(config.channel.type, files);
       prepared = await prepareVideoReferences(videos, limits, bytes, trims, request.signal);
+      referenceAudios = await readReferenceAudios(audios, config.channel.type, model.apiModel,
+        prepared.clips.reduce((sum, clip) => sum + clip.seconds, 0));
     } catch (error) {
       const message = error instanceof VideoInputError ? error.message : '无法读取参考视频，请检查格式和视频轨道';
       return NextResponse.json({ error: message }, { status: 400 });

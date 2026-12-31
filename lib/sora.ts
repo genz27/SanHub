@@ -6,7 +6,8 @@ import { meaiccBucket, type StoredImages } from './meaicc-media';
 import type { SoraGenerateRequest } from '@/types';
 import { getVideoModelWithChannel } from './db/video-catalog-runtime';
 import { modelBase, supportsProvider } from './media-providers';
-import { MAX_AUDIO_UPLOADS, meaiccFrameModes, videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits } from './video-references';
+import { meaiccFrameModes, videoOutputOptions, videoPromptError, videoRatio, videoReferenceLimits } from './video-references';
+import { meaiccProfile } from './meaicc-models';
 import { appendImage, googleInteraction, imageBytes, imageUrl, nativeApi, waitForMedia } from './native-api';
 
 type VideoConfig = NonNullable<Awaited<ReturnType<typeof getVideoModelWithChannel>>>;
@@ -65,8 +66,12 @@ export function resolveVideoOptions(config: VideoConfig, request: Partial<SoraGe
   const { frameMode = h3 || meaicc ? 'reference' : undefined, generateAudio = h3 ? true : undefined } = request;
   if (meaicc) {
     if (!request.prompt?.trim()) throw new Error('Missing video prompt');
-    if (!meaiccFrameModes.some(mode => mode === frameMode) || referenceAudios.length > MAX_AUDIO_UPLOADS) {
-      throw new Error('Invalid Seedance reference options');
+    const profile = meaiccProfile(model.apiModel);
+    if (!profile || !meaiccFrameModes.some(mode => mode === frameMode) || referenceAudios.length > profile.audios) {
+      throw new Error('Invalid Meaicc reference options');
+    }
+    if (profile.pairOnly && (frameMode === 'first_frame' || (files.length && files.length !== 2))) {
+      throw new Error('当前模型仅支持文生视频或两张首尾帧图片');
     }
     if (frameMode !== 'reference' && (files.length !== (frameMode === 'first_last' ? 2 : 1) ||
         referenceVideos.length || referenceAudios.length)) {
@@ -132,7 +137,7 @@ export async function generateNativeVideo(
   }
 
   if (api.type === 'meaicc') {
-    const content = await generateMeaiccVideo(api, request, {
+    const content = await generateMeaiccVideo(api, model, request, {
       duration: seconds, resolution: resolution!, ratio: inheritRatio ? undefined : ratio,
     }, onProgress, stored);
     return { ...result(''), content };
