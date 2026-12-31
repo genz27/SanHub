@@ -1,11 +1,10 @@
 import { H3_MODEL, h3Ratios, h3Resolutions, type MinimaxFrameMode } from './minimax-limits';
+import { meaiccProfile } from './meaicc-models';
 
 // Limits for inline uploads. Provider file IDs are not interchangeable with local media.
 export const MAX_VIDEO_INPUT_BYTES = 100_000_000;
 export const MAX_AUDIO_UPLOADS = 3;
-export const MEAICC_MODEL = 'sd-2-c1';
 export const meaiccFrameModes = ['reference', 'first_frame', 'first_last'] as const;
-export const meaiccRatios = ['16:9', '9:16', '1:1'];
 
 export function formatUploadLimit(bytes: number) {
   return bytes % 1_000_000 === 0 ? (bytes / 1_000_000) + ' MB' : (bytes / 1048576) + ' MiB';
@@ -41,9 +40,11 @@ export function videoOutputOptions(provider: string, model = '', duration = '8s'
       : imageCount || videoCount ? [...h3Ratios, 'adaptive'] : h3Ratios;
     return { ...base, ratios, seconds: range(4, 15), resolutions: h3Resolutions, defaultResolution: '768P' };
   }
-  if (provider === 'meaicc' && model === MEAICC_MODEL) {
-    // Only the nested sd-2-c1 examples establish these output presets.
-    return { ...base, ratios: meaiccRatios, seconds: [10, 15], defaultDuration: '10s' };
+  const profile = provider === 'meaicc' && meaiccProfile(model);
+  if (profile) {
+    const resolutions = Object.keys(profile.outputs).filter(key => parseInt(duration, 10) <= profile.outputs[key]);
+    return { ...base, ratios: profile.ratios, seconds: profile.seconds, defaultDuration: '10s',
+      resolutions, defaultResolution: resolutions[0] || '' };
   }
   if (muse(provider, model)) {
     return { ...base, ratios: Object.keys(MUSE_VIDEO_SIZES), seconds: range(4, 30), defaultDuration: '10s' };
@@ -79,9 +80,10 @@ export function videoReferenceLimits(provider: string, model = '', duration = '8
     images: 1, videos: 0, minSeconds: 0, maxSeconds: 0, maxTotalSeconds: 0,
     maxBytes: MAX_VIDEO_INPUT_BYTES, mov: false, edit: false, fps: 0, sizes: [] as string[],
   };
-  if (provider === 'meaicc' && model === MEAICC_MODEL) {
-    // Local upload limits. The API does not specify a reference duration or frame rate.
-    return { ...limit, images: 20, videos: 5, mov: true, maxSeconds: Infinity, maxTotalSeconds: Infinity };
+  const profile = provider === 'meaicc' && meaiccProfile(model);
+  if (profile) {
+    const max = profile.maxMotionSeconds ?? Infinity;
+    return { ...limit, images: profile.images, videos: profile.videos, mov: true, maxSeconds: max, maxTotalSeconds: max };
   }
   if (provider === 'minimax' && model === H3_MODEL) {
     return { ...limit, minimax: true, images: 9, videos: 3, minSeconds: 2, maxSeconds: 15,
@@ -117,6 +119,13 @@ export function videoSizeError(limits: VideoLimits, width: number, height: numbe
 }
 
 export function videoPromptError(provider: string, model: string, prompt: string, images: number, videos: number) {
+  if (provider === 'meaicc') {
+    const max = meaiccProfile(model)?.maxPrompt;
+    if (max && prompt.length > max && (prompt.length > 2 * max || Array.from(prompt).length > max)) {
+      return '当前模型的提示词最多 ' + max + ' 个字符';
+    }
+    return;
+  }
   if (provider === 'minimax' && model === H3_MODEL) {
     if (!prompt.trim()) return '请填写 H3 视频提示词';
     if (new TextEncoder().encode(prompt).length > 100_000) return 'H3 提示词不能超过 100,000 个 UTF-8 字节';

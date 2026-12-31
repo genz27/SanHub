@@ -13,10 +13,11 @@ import {
 } from '@/lib/image-capabilities';
 import { providers, type MediaKind } from '@/lib/media-providers';
 import {
-  H3_MAX_ASSETS, H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS, H3_MAX_BODY_BYTES, H3_MODEL, minimaxSize, type MinimaxFrameMode,
+  H3_MAX_ASSETS, H3_MAX_AUDIOS, H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS, H3_MAX_BODY_BYTES, H3_MODEL, minimaxSize, type MinimaxFrameMode,
 } from '@/lib/minimax-limits';
+import { meaiccProfile } from '@/lib/meaicc-models';
 import {
-  editTier, formatUploadLimit, MAX_AUDIO_UPLOADS, MEAICC_MODEL, meaiccFrameModes, MUSE_VIDEO_SIZES, referenceError, videoOutputOptions,
+  editTier, formatUploadLimit, meaiccFrameModes, MUSE_VIDEO_SIZES, referenceError, videoOutputOptions,
   videoPromptError, videoRatio, videoReferenceLimits, videoSizeError, type VideoLimits,
 } from '@/lib/video-references';
 import type { PendingGenerationTask } from '@/lib/generation-state';
@@ -127,7 +128,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
   const [pixels, setPixels] = useState(['1024', '1024']);
   const [size, setSize] = useState(selected?.defaultSize);
   const [quality, setQuality] = useState('');
-  const [frameMode, setFrameMode] = useState<MinimaxFrameMode>('reference');
+  const [chosenMode, setFrameMode] = useState<MinimaxFrameMode>('reference');
   const [generateAudio, setGenerateAudio] = useState(true);
   const [keep, setKeep] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'submitting' | 'checking'>('idle');
@@ -142,16 +143,19 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
   const provider = selected?.provider || '';
   const model = selected?.apiModel || '';
   const h3 = video && provider === 'minimax' && model === H3_MODEL;
-  const meaicc = video && provider === 'meaicc' && model === MEAICC_MODEL;
+  const profile = video && provider === 'meaicc' ? meaiccProfile(model) : undefined;
+  const meaicc = !!profile;
+  const maxAudios = h3 ? H3_MAX_AUDIOS : profile?.audios ?? 0;
   const supportsFrames = h3 || meaicc;
   const promptBytes = useMemo(() => h3 ? new TextEncoder().encode(prompt.trim()).byteLength : 0, [h3, prompt]);
   const audioItems = supportsFrames ? audios.items : [];
   const audioCount = audioItems.length;
+  const reference = referenceId ? buildReusableImageReferenceFromId(referenceId, '', sourceImageUrl || '') : null;
+  const imageCount = images.items.length + Number(!!reference);
+  const frameMode = profile?.pairOnly ? (imageCount ? 'first_last' : 'reference') : chosenMode;
   const frameOnly = supportsFrames && frameMode !== 'reference';
   const frameCount = frameMode === 'first_last' ? 2 : 1;
   const frameLabel = (index: number) => index >= frameCount ? '多余图片' : frameMode === 'last_frame' || index === 1 ? '尾帧' : '首帧';
-  const reference = referenceId ? buildReusableImageReferenceFromId(referenceId, '', sourceImageUrl || '') : null;
-  const imageCount = images.items.length + Number(!!reference);
   const clipCount = clips.items.length + Number(!!referenceVideoId);
   const canTag = (meaicc && !frameOnly) || (provider === 'meta' && (model.startsWith('muse-video-2.') || model === 'muse-image-2.0'));
   const imageTag = (n: number) => (meaicc ? '图' : '@Image') + n;
@@ -159,7 +163,16 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
   const hasMedia = imageCount + clipCount + audioCount > 0;
   const frameError = supportsFrames && frameInputError(frameMode, imageCount, clipCount + audioCount);
   const output = video ? videoOutputOptions(provider, model, durationChoice, imageCount, clipCount, supportsFrames ? frameMode : undefined) : undefined;
-  const durations = (selected?.durations || []).filter(d => !output?.known || output.seconds.includes(parseInt(d.value, 10)));
+  // A long selection must not hide the shorter resolution tier. Only offer
+  // resolutions with at least one priced duration.
+  const resolutions = profile ? Object.keys(profile.outputs).filter(key =>
+    selected?.durations?.some(d => parseInt(d.value, 10) <= profile.outputs[key])) : output?.resolutions ?? [];
+  const resolution = resolutions.includes(resolutionChoice) ? resolutionChoice : output?.defaultResolution;
+  const maxSeconds = profile && resolution ? profile.outputs[resolution] : undefined;
+  const durations = (selected?.durations || []).filter(d => {
+    const seconds = parseInt(d.value, 10);
+    return (!output?.known || output.seconds.includes(seconds)) && (!maxSeconds || seconds <= maxSeconds);
+  });
   const duration = durations.find(d => d.value === durationChoice)?.value ??
     durations.find(d => d.value === output?.defaultDuration)?.value ?? durations[0]?.value;
   const limits: VideoLimits | undefined = video ? videoReferenceLimits(provider, model, duration) : imageVideoLimits(provider, model);
@@ -168,7 +181,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
   const editing = limits?.edit && clipCount > 0;
   const editSeconds = referenceVideoId ? source?.seconds : clips.items[0]?.seconds;
   const tier = editing ? editTier(durations, editSeconds || 0) : durations.find(d => d.value === duration);
-  const incompatible = (imageCount > 0 && !selected?.reference) || (clipCount > 0 && !selected?.videoReference);
+  const incompatible = (imageCount > 0 && !selected?.reference) || (clipCount > 0 && !selected?.videoReference) ||
+    (audioCount > 0 && !maxAudios);
   const linkError = referenceId && !sourceImageUrl
     ? (sourceImageUrl === undefined ? '正在读取参考图…' : '参考图不可用，请移除后重新选择')
     : referenceVideoId && !sourceVideoUrl
@@ -199,7 +213,6 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
   const selectedRatio = h3 && !ratioOptions.some(item => item.value === ratio)
     ? ratioOptions.find(item => item.value === selected?.defaultRatio)?.value ?? ratioOptions[0]?.value : ratio;
   const actualRatio = h3 && frameOnly ? 'adaptive' : inheritRatio || custom || auto ? undefined : selectedRatio;
-  const resolution = output?.resolutions.includes(resolutionChoice) ? resolutionChoice : output?.defaultResolution;
   const dimensions = h3 && actualRatio && resolution ? minimaxSize(videoRatio(actualRatio), resolution) : video
     ? limits?.fps && actualRatio ? MUSE_VIDEO_SIZES[videoRatio(actualRatio)] : undefined
     : actualRatio && model !== 'muse-image-1.0' ? resolveImageTarget(model, selected?.resolutions, actualRatio, size).size : undefined;
@@ -239,6 +252,10 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
     if (!model || model === selected) return;
     if ((imageCount && !model.reference) || (clipCount && !model.videoReference)) {
       toast({ title: '目标模型不支持已选素材，请先移除不兼容的参考图或视频' });
+      return;
+    }
+    if (model.provider === 'meaicc' && audioCount > (meaiccProfile(model.apiModel ?? '')?.audios ?? 0)) {
+      toast({ title: '已选音频超过目标模型的限制，请先移除音频' });
       return;
     }
     if (audioCount && !['minimax', 'meaicc'].includes(model.provider)) {
@@ -292,7 +309,11 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
     if (incompatible) message = '该模型不支持已选素材，请切换模型或清除素材';
     else if (frameOnly && (videos.length || referenceVideoId || audio.length)) message = '首尾帧不能与参考视频或音频混用';
     else if (count > supported) message = '当前设置最多支持 ' + supported + ' 张参考图';
-    else if (h3 && count + videos.length + Number(!!referenceVideoId) + audio.length > H3_MAX_ASSETS) {
+    else if (audio.length > maxAudios) message = '当前设置最多支持 ' + maxAudios + ' 段参考音频';
+    else if (profile?.maxMotionSeconds && seconds.reduce((sum, s) => sum + s, 0) +
+      audio.reduce((sum, item) => sum + item.seconds, 0) > profile.maxMotionSeconds) {
+      message = '参考视频和音频合计不能超过 ' + profile.maxMotionSeconds + ' 秒';
+    } else if (h3 && count + videos.length + Number(!!referenceVideoId) + audio.length > H3_MAX_ASSETS) {
       message = '参考图、视频和音频合计最多 12 个';
     } else if (h3 && audio.some(item => item.seconds < 2 || item.file.size > H3_MAX_AUDIO_BYTES)) {
       message = 'H3 参考音频每段须为 2–15 秒且不超过 15 MiB';
@@ -408,13 +429,16 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
           </div>
           <ExtractPromptButton source={sourceImageUrl ? { url: sourceImageUrl, kind: 'image' }
             : images.items[0]?.file ?? (sourceVideoUrl ? { url: sourceVideoUrl, kind: 'video' } : clips.items[0]?.file)} />
-          {selected.videoReference && limits && limits.videos > 0 && <details key={modelKey(selected)} className="max-lg:contents lg:relative text-[11px] text-muted-foreground">
+          {limits && (meaicc || (selected.videoReference && limits.videos > 0)) && <details key={modelKey(selected)} className="max-lg:contents lg:relative text-[11px] text-muted-foreground">
             <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">素材要求</summary>
             <div className="max-lg:basis-full space-y-1.5 rounded-xl border bg-card p-3 text-xs leading-5 lg:absolute lg:left-0 lg:bottom-full lg:z-30 lg:mb-2 lg:w-64 lg:max-h-[40dvh] lg:overflow-y-auto lg:shadow-xl">
-              {meaicc ? <>
-                <p className="text-foreground">参考素材可混用图片、视频和音频。可点击图1、视频1、音频1插入提示词。</p>
-                <p>首帧模式使用一张图。首尾帧模式按顺序选两张图。复用作品排在同类上传素材之前。</p>
-                <p>本站最多接收 {limits.images} 张 JPG / PNG / WebP、{limits.videos} 段 MP4 / MOV 和 {MAX_AUDIO_UPLOADS} 段 MP3 / WAV。</p>
+              {profile?.pairOnly ? <p>支持文生视频或首尾帧。第一张图为首帧，第二张为尾帧。</p> : meaicc ? <>
+                <p className="text-foreground">点击素材编号可插入提示词。复用作品排在同类上传素材之前。</p>
+                <p>首帧模式使用一张图，首尾帧模式按顺序选两张图。</p>
+                <p>参考图最多 {limits.images} 张 JPG / PNG / WebP。</p>
+                <p>{limits.videos ? '最多 ' + limits.videos + ' 段 MP4 / MOV。' : '不支持参考视频。'}
+                  {maxAudios ? '最多 ' + maxAudios + ' 段 MP3 / WAV。' : '不支持参考音频。'}</p>
+                {profile?.maxMotionSeconds && <p>视频和音频合计不超过 {profile.maxMotionSeconds} 秒。</p>}
               </> : h3 ? <>
                 <p className="text-foreground">参考图最多 9 张，视频和音频各最多 3 段，合计最多 12 个素材。</p>
                 <p>首帧、尾帧各 1 张，可单独使用，不能和参考素材混用。复用作品排在同类上传素材之前。</p>
@@ -436,7 +460,8 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
             </div>
           </details>}
         </div>
-        {supportsFrames && <div className="flex flex-wrap items-center gap-2">
+        {profile?.pairOnly && <p className="text-xs text-muted-foreground">文生视频，或按首帧、尾帧顺序上传两张图</p>}
+        {supportsFrames && !profile?.pairOnly && <div className="flex flex-wrap items-center gap-2">
           <OptionChipGroup label="模式" value={frameMode}
             options={meaicc ? frameModes.filter(item => meaiccFrameModes.some(mode => mode === item.value)) : frameModes}
             onChange={value => {
@@ -464,7 +489,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
                   images={canTag || frameOnly ? images.items.map((item, i) => ({
                     ...item, label: frameOnly ? frameLabel(i + Number(!!reference)) : imageTag(i + 1 + Number(!!reference)),
                   })) : images.items}
-                  emptyLabel={frameOnly ? (frameCount === 2 ? '首尾帧' : frameLabel(0)) : '参考图'}
+                  emptyLabel={profile?.pairOnly || (frameOnly && frameCount === 2) ? '首尾帧' : frameOnly ? frameLabel(0) : '参考图'}
                   externalBadge={frameOnly ? frameLabel(0) : canTag ? imageTag(1) : '生成结果'}
                   maxImages={supportsFrames ? maxImages : undefined}
                   onClearExternalReference={() => onClearReference('image')} onRemoveImage={images.remove}
@@ -485,7 +510,7 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
                     return true;
                   }} />
               )}
-              {supportsFrames && !frameOnly && <ReferenceAudioInput key={provider} h3={h3} items={audioItems} onRemove={audios.remove} onBusy={setReading}
+              {maxAudios > 0 && !frameOnly && <ReferenceAudioInput key={modelKey(selected)} h3={h3} maxAudios={maxAudios} items={audioItems} onRemove={audios.remove} onBusy={setReading}
                 onAdd={next => {
                   if (!checkMedia(images.items.map(i => i.file), clips.items, duration, next)) return false;
                   audios.replace(next);
@@ -541,13 +566,23 @@ export function Composer({ selected, models, referenceId, referenceVideoId, sour
             onChange={value => {
               if (checkMedia(images.items.map(i => i.file), clips.items, value)) {
                 setDuration(value);
-                if (!h3) setResolution('');
+                if (!h3 && !meaicc) setResolution('');
               }
             }} />}
-          {output && output.resolutions.length > 1 && <OutputChoice label="分辨率" value={resolution || ''}
-            onChange={setResolution} options={output.resolutions.map(value => ({ value, label: value === '4k' ? '4K' : value }))} />}
+          {resolutions.length > 1 && <OutputChoice label="分辨率" value={resolution || ''}
+            onChange={value => {
+              if (profile && duration && parseInt(duration, 10) > profile.outputs[value]) {
+                const eligible = durations.filter(d => parseInt(d.value, 10) <= profile.outputs[value]);
+                const next = eligible.sort((a, b) => parseInt(b.value, 10) - parseInt(a.value, 10))[0];
+                if (!next) return;
+                setDuration(next.value);
+              }
+              setResolution(value);
+            }} options={resolutions.map(value => ({
+              value, label: profile ? value + ' · ≤' + profile.outputs[value] + 's' : value === '4k' ? '4K' : value,
+            }))} />}
           {h3 && actualRatio === 'adaptive' && <span className="text-xs text-muted-foreground">短边 {resolution === '2K' ? 1440 : 768}px</span>}
-          {(dimensions || output?.resolutions.length === 1) && <span className="rounded-md border px-2 py-1 font-mono text-[11px] text-muted-foreground">
+          {(dimensions || resolutions.length === 1) && <span className="rounded-md border px-2 py-1 font-mono text-[11px] text-muted-foreground">
             {!video && usesApproximateImageSize(provider, model) && (!size || size === '1K') && '请求尺寸 '}
             {dimensions?.replace('x', '×') || resolution}
           </span>}

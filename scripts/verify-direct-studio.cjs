@@ -241,6 +241,83 @@ test('Seedance composer sends role-specific controls, resets H3 state and never 
   assert.equal('generateAudio' in input || 'aspectRatio' in input, false);
 });
 
+test('Meaicc import selects all supported remote video IDs, excluding existing or unrelated models', async t => {
+  const { MediaChannels } = require('../components/admin/media-channels');
+  const { meaiccModels } = require('../lib/meaicc-models');
+  const channel = { id: 'demo', enabled: true, type: 'meaicc', name: 'Demo' };
+  const remote = [...meaiccModels, 'c-sd2.5-flash-t-480', 'gpt-image-2', 'unverified'];
+  const draw = shallow(t);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const load = t.mock.method(React, 'useEffect', fn => fn());
+  t.mock.method(require('../lib/client-network'), 'readApiJson', async path => ({
+    data: path.endsWith('-channels') ? [channel] : path.endsWith('-models')
+      ? [{ channelId: 'demo', apiModel: 'sd-2-c1', name: 'Existing', id: 'one' }] : remote,
+  }));
+  const page = () => draw(MediaChannels, { kind: 'video' });
+  page();
+  await flush();
+  load.mock.restore();
+  find(page(), e => e.type === 'button' && e.props.children === '\u5bfc\u5165\u6a21\u578b').props.onClick();
+  const modal = find(page(), e => e.type.name === 'ModelPicker');
+  const renderPicker = shallow(t);
+  const save = t.mock.fn();
+  const picker = () => renderPicker(modal.type, { ...modal.props, save });
+  find(picker(), e => e.type === 'button').props.onClick();
+  await flush();
+  find(picker(), e => e.type === 'button' && String(e.props.children).includes('200')).props.onClick();
+  const commit = find(picker(), e => e.type === 'button' && String(e.props.children).includes('\u6dfb\u52a0\u6240\u9009'));
+  assert.equal(commit.props.disabled, false);
+  commit.props.onClick();
+  assert.deepEqual(save.mock.calls[0].arguments, ['/api/admin/video-channels/models', 'POST', {
+    channelId: 'demo', modelIds: [...meaiccModels.filter(id => id !== 'sd-2-c1'), 'c-sd2.5-flash-t-480'],
+  }]);
+});
+
+test('Meaicc composer honors per-model controls, coupled resolution limits and a Kling pair', t => {
+  const draw = shallow(t);
+  t.mock.method(require('next-auth/react'), 'useSession', () => ({ data: null }));
+  const { videoDefaults } = require('../lib/media-providers');
+  const { ReferenceAudioInput } = require('../components/generator/reference-audio-input');
+  const { ReferenceImageInput } = require('../components/generator/reference-image-input');
+  const models = ['cc-happywan-t-480-720', 'cc-happywan-pic-480', 'cc-sd2.5-flash-480',
+    'cc-sd2.5-flash-720', 'cc-kling-4.5-t-480'].map(id => {
+    const defaults = videoDefaults('meaicc', id);
+    return { ...defaults, id, apiModel: id, kind: 'video', provider: 'meaicc', reference: true,
+      videoReference: defaults.features.videoToVideo, ratios: defaults.aspectRatios, defaultRatio: defaults.defaultAspectRatio };
+  });
+  const props = { models, selected: models[0], referenceId: null, referenceVideoId: null };
+  const tree = () => draw(Composer, props);
+  const element = type => find(tree(), e => e.type === type);
+  const choice = value => find(tree(), e => e.props.options?.some(o => o.value === value));
+  const select = index => { props.selected = models[index]; tree(); };
+  assert.equal(element(ReferenceImageInput).props.maxImages, 50);
+  assert.equal(element(ReferenceAudioInput).props.maxAudios, 10);
+  assert.equal(choice('4s').props.options.at(-1).value, '39s');
+  choice('4s').props.onChange('39s');
+  assert.equal(choice('720p').props.value, '480p');
+  choice('720p').props.onChange('720p');
+  assert.equal(choice('4s').props.value, '19s');
+  assert.equal(choice('4s').props.options.at(-1).value, '19s');
+  choice('4s').props.onChange('19s');
+  assert.equal(choice('720p').props.value, '720p');
+  select(1);
+  assert.equal(element(ReferenceVideoInput), undefined);
+  assert.equal(element(ReferenceAudioInput), undefined);
+  assert.equal(choice('4s').props.options.at(-1).value, '45s');
+  select(2);
+  assert.equal(element(ReferenceVideoInput).props.limits.videos, 5);
+  assert.equal(element(ReferenceAudioInput).props.maxAudios, 5);
+  select(3);
+  assert.equal(element(ReferenceVideoInput), undefined);
+  select(4);
+  assert.equal(element(ReferenceImageInput).props.maxImages, 2);
+  assert.equal(element(ReferenceAudioInput), undefined);
+  assert.equal(choice('first_frame'), undefined);
+  props.referenceId = 'start';
+  props.sourceImageUrl = image;
+  assert.equal(find(tree(), e => e.type === 'button' && e.props.className?.includes('ml-auto')).props.disabled, true);
+});
+
 test('renewal leaves active playback intact until pause, then restores position on the new URL', t => {
   const draw = shallow(t);
   const player = src => GalleryVideo({ src, mode: 'detail' });

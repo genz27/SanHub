@@ -10,6 +10,8 @@ process.env.ADMIN_EMAIL = 'seedance@example.test';
 process.env.ADMIN_PASSWORD = randomUUID();
 
 const { modelBase, modelKind, apiBase, supportsProvider, videoDefaults } = require('../lib/media-providers');
+const { meaiccModels, meaiccProfile, meaiccOutput } = require('../lib/meaicc-models');
+const { videoOutputOptions, videoReferenceLimits } = require('../lib/video-references');
 const { videoCatalogOptions } = require('../lib/db/video-catalog-parse');
 const { listProviderModels } = require('../lib/native-api');
 const { resolveVideoOptions, generateNativeVideo } = require('../lib/sora');
@@ -28,6 +30,7 @@ const created = { task_id: 'task-one', id: 'unrelated', status: 'RUNNING', objec
 const ready = { id: created.task_id, status: 'SUCCEEDED', object: 'https://cdn.invalid/output.mp4?expires=temporary' };
 const generate = (fields = {}, progress, stored) =>
   generateNativeVideo({ prompt, model, ...fields }, progress, cfg, 'owner', stored);
+const configFor = apiModel => ({ ...cfg, model: { ...cfg.model, apiModel, ...videoDefaults('meaicc', apiModel) } });
 const blob = (mimeType, bytes) => ({ mimeType, data: bytes.toString('base64') });
 const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000020000000200802000000', 'hex');
 const image = blob('image/png', png);
@@ -117,6 +120,8 @@ test('Meaicc discovery reads every custom key and keeps the protocol and priced 
   assert.equal(supportsProvider('meaicc', 'image'), false);
   assert.equal(modelKind(model), 'video');
   assert.throws(() => modelBase('openai-video', 'video', root, model));
+  assert.equal(modelBase('openai-video', 'video', root, 'cc-sd2-480'), root + '/v1');
+  assert.equal(modelKind('cc-sd2-480', 'openai-video'), undefined);
   assert.throws(() => modelBase('meaicc', 'video', root, 'sd-2'));
   const { calls } = upstream(t, { data: [{ id: model }, { id: 'other' }] }, { data: [{ id: model }] });
   const channel = { ...cfg.channel, baseUrl: root, apiKey: 'one,two,one' };
@@ -128,6 +133,88 @@ test('Meaicc discovery reads every custom key and keeps the protocol and priced 
   assert.deepEqual(options.durations.map(d => d.cost), [77]);
   assert.equal(options.defaultDuration, '15s');
   assert.equal(cfg.model.features.videoToVideo, true);
+});
+
+test('every Meaicc profile sends the exact configured ID and supported output on the same endpoint', async t => {
+  const ids = [...meaiccModels, 'c-sd2.5-flash-t-480'];
+  assert.equal(new Set(ids).size, 53);
+  const { calls } = upstream(t, ...ids.flatMap(() => [created, ready, movie()]));
+  for (const [i, id] of ids.entries()) {
+    const config = configFor(id);
+    assert.equal(modelKind(id), 'video');
+    assert.equal(modelBase('meaicc', 'video', root, id), root + '/v1');
+    const { seconds, images, videos, audios, outputs } = meaiccProfile(id);
+    assert.deepEqual(config.model.durations.map(d => parseInt(d.value, 10)), seconds);
+    assert.equal(config.model.features.videoToVideo, videos > 0);
+    const limits = videoReferenceLimits('meaicc', id);
+    assert.deepEqual([limits.images, limits.videos], [images, videos]);
+    for (const duration of seconds) {
+      for (const [resolution, max] of Object.entries(outputs)) {
+        const select = () => resolveVideoOptions(config, { prompt, resolution, duration: duration + 's' });
+        if (duration <= max) assert.equal(select().resolution, resolution);
+        else assert.throws(select, /resolution/);
+      }
+    }
+    for (const fields of [{ files: Array(images + 1).fill(image) }, { referenceVideos: Array(videos + 1).fill(clip) },
+      { referenceAudios: Array(audios + 1).fill(audio) }]) {
+      assert.throws(() => resolveVideoOptions(config, { prompt, ...fields }));
+    }
+    const result = await generateNativeVideo({ model: 'untrusted', prompt, duration: seconds.at(-1) + 's' }, undefined, config);
+    await result.content.arrayBuffer();
+    const post = calls[i * 3];
+    assert.equal(post.url, endpoint);
+    const payload = JSON.parse(post.body);
+    assert.equal(payload.model, id);
+    assert.deepEqual(payload.parameters, { resolution: Object.keys(outputs)[0], duration: seconds.at(-1), ratio: '16:9' });
+  }
+  assert.equal(calls.filter(c => c.method === 'POST').length, ids.length);
+});
+
+test('Meaicc profiles use catalog values even when suffixes, resolution variants or family names differ', () => {
+  const dual = 'cc-happywan-t-480-720';
+  assert.deepEqual(videoOutputOptions('meaicc', dual, '19s').resolutions, ['480p', '720p']);
+  assert.deepEqual(videoOutputOptions('meaicc', dual, '20s').resolutions, ['480p']);
+  assert.equal(meaiccProfile(dual).seconds.at(-1), 39);
+  assert.equal(meaiccProfile('cc-sd2.5-flash-480').videos, 5);
+  assert.equal(meaiccProfile('cc-sd2.5-flash-720').videos, 0);
+  assert.equal(meaiccProfile('cc-sd2.5-flash-t-480').videos, 0);
+  assert.equal(meaiccProfile('cc-sd2.6-flash-t-480').seconds[0], 5);
+  assert.equal(meaiccProfile('cc-sd2.6-flash-t-720').seconds[0], 4);
+  assert.equal(meaiccProfile('cc-muse2').seconds.at(-1), 60);
+  assert.equal(meaiccProfile('cc-magi2-28').seconds.at(-1), 28);
+  assert.equal(meaiccProfile('cc-happywan-pic-480').audios, 0);
+  assert.equal(meaiccProfile('sd-2-c7').ratios.length, 6);
+  assert.throws(() => resolveVideoOptions(configFor('sd-2-c7'), { prompt: 'a'.repeat(15001) }));
+  assert.equal(resolveVideoOptions(configFor('cc-sd2-fast-900'), { prompt }).resolution, '720p');
+  assert.deepEqual(meaiccOutput(dual, '854x480'), { ratio: '16:9', resolution: '480p' });
+  assert.equal(meaiccOutput(dual, '1920x1080'), undefined);
+  for (const id of ['gpt-image-2', 'muse-video-2.0', 'MiniMax-H3', 'cc-happywan-t-480/other', '__proto__']) {
+    assert.throws(() => modelBase('meaicc', 'video', root, id));
+  }
+});
+
+test('Kling accepts text or an ordered reference_image pair and rejects a single frame', async t => {
+  const config = configFor('cc-kling-4.5-t-1080');
+  assert.throws(() => resolveVideoOptions(config, { prompt, files: [image] }));
+  assert.throws(() => resolveVideoOptions(config, { prompt, files: [image], frameMode: 'first_frame' }));
+  const { puts } = await bucketFixture(t);
+  const { calls } = upstream(t, created, ready, movie());
+  const result = await generateNativeVideo({ prompt, frameMode: 'first_last', files: [image, image] }, undefined, config);
+  await result.content.arrayBuffer();
+  const body = JSON.parse(calls[0].body);
+  assert.equal(body.model, 'cc-kling-4.5-t-1080');
+  assert.equal(body.parameters.resolution, '1080p');
+  assert.deepEqual(body.input.media.map(m => m.type), ['reference_image', 'reference_image']);
+  assert.deepEqual(body.input.media.map(m => new URL(m.url).pathname), puts.map(p => '/private/' + p.key));
+});
+
+test('Meaicc mixed motion limit counts decoded audio and video together only where specified', async () => {
+  const { readReferenceAudios } = require('../lib/minimax-input');
+  const sample = { type: 'audio/wav', size: wav.length, buffer: wav };
+  assert.equal((await readReferenceAudios([sample], 'meaicc', 'cc-sd2.6-t-720', 29)).length, 1);
+  await assert.rejects(readReferenceAudios([sample], 'meaicc', 'cc-sd2.6-t-720', 29.01), /30/);
+  assert.equal((await readReferenceAudios(Array(10).fill(sample), 'meaicc', 'cc-happywan-t-720', 29)).length, 10);
+  await assert.rejects(readReferenceAudios([sample], 'meaicc', 'cc-happywan-pic-480'));
 });
 
 test('all six text presets send nested JSON and omit media, then stream immediately without exposing credentials', async t => {
@@ -286,7 +373,8 @@ test('web and service admissions, discovery, private result storage, idempotency
     method: 'POST', body: fields instanceof FormData ? fields : JSON.stringify({ prompt, ...fields }),
   }));
   const { calls } = upstream(t, { data: [{ id: model }, { id: 'other' }] }, created, ready, movie(),
-    created, { status: 'FAILED: generation unavailable' }, created, ready, movie(), created, ready, movie());
+    created, { status: 'FAILED: generation unavailable' }, created, ready, movie(), created, ready, movie(),
+    created, ready, movie(), created, ready, movie());
   const channel = (await (await post(require('../app/api/admin/video-channels/route').POST,
     { name: model, type: 'meaicc', baseUrl: root, apiKey: 'fixture-key' })).json()).data;
   assert.equal(channel.apiKey, undefined);
@@ -295,9 +383,14 @@ test('web and service admissions, discovery, private result storage, idempotency
   assert.deepEqual((await (await list()).json()).data, [model, 'other']);
   assert.equal((await post(admin.POST, { channelId, modelIds: ['other'] })).status, 400);
   assert.equal((await post(admin.POST, { channelId, modelIds: [model] })).status, 200);
+  const imported = await post(admin.POST, { channelId, modelIds: meaiccModels });
+  assert.equal(imported.status, 200);
+  assert.deepEqual((await imported.json()).data, { created: 51, skipped: 1 });
   user.role = 'user';
   assert.equal((await list()).status, 403);
-  const publicModel = (await v1.serviceModels()).find(m => m.publicId === model);
+  const models = await v1.serviceModels();
+  assert.deepEqual(models.filter(m => m.channelType === 'meaicc').map(m => m.publicId).sort(), [...meaiccModels].sort());
+  const publicModel = models.find(m => m.publicId === model);
   const modelId = publicModel.id;
   assert.equal(publicModel.apiKey, undefined);
   const none = t.mock.method(picui, 'resolveDefaultImageBucket', async () => null);
@@ -382,4 +475,40 @@ test('web and service admissions, discovery, private result storage, idempotency
   assert.deepEqual(sent.input.media.map(m => m.type), ['reference_image', 'reference_voice', 'reference_video']);
   assert.deepEqual(puts.at(-1).data, video);
   assert.equal(calls.filter(c => c.method === 'POST').length, 4);
+
+  const dual = 'cc-happywan-t-480-720';
+  const target = models.find(m => m.publicId === dual);
+  assert.equal((await post(service, { model: dual, resolution: '720p', duration: 20 })).status, 400);
+  assert.equal((await post(service, { model: dual, size: '854x480', resolution: '720p' })).status, 400);
+  assert.equal((await post(web, { modelId: target.id, duration: '20s', resolution: '720p' })).status, 400);
+  assert.equal(await balance(), 200);
+  assert.equal(tasks.length, 4);
+  const full = new FormData();
+  for (const [key, value] of Object.entries({ prompt, modelId: target.id, clientRequestId: randomUUID(),
+    duration: '39s', resolution: '480p', expectedImageCount: 50, expectedAudioCount: 10, expectedVideoCount: 10 })) {
+    full.set(key, String(value));
+  }
+  for (let i = 0; i < 50; i++) full.append('files', new Blob([png], { type: 'image/png' }));
+  for (let i = 0; i < 10; i++) {
+    full.append('referenceAudios', new Blob([wav], { type: 'audio/wav' }));
+    full.append('referenceVideos', new Blob([video], { type: 'video/mp4' }));
+  }
+  const batch = await post(web, full);
+  assert.equal(batch.status, 200, await batch.clone().text());
+  await tasks[4];
+  const batchRow = await row((await batch.json()).data.id);
+  assert.equal(batchRow.status, 'completed');
+  assert.equal(JSON.parse(batchRow.params).referenceImages.length, 50);
+  assert.equal(await balance(), 100);
+  const bulk = JSON.parse(calls[12].body);
+  assert.equal(bulk.model, dual);
+  assert.deepEqual(bulk.parameters, { duration: 39, resolution: '480p', ratio: '16:9' });
+  assert.equal(bulk.input.media.length, 70);
+  assert.match(new URL(bulk.input.media[49].url).pathname, /-ref-49\.png$/);
+  const viaService = await post(service, { model: 'cc-magi2.5', duration: 30, size: '1080x1920' });
+  assert.equal(viaService.status, 201, await viaService.clone().text());
+  await tasks[5];
+  const magi = JSON.parse(calls[15].body);
+  assert.equal(magi.model, 'cc-magi2.5');
+  assert.deepEqual(magi.parameters, { duration: 30, resolution: '1080p', ratio: '9:16' });
 });

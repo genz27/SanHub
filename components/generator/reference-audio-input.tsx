@@ -2,8 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { AudioLines, Pause, Play, Plus, X } from 'lucide-react';
-import { H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS, H3_MAX_AUDIOS } from '@/lib/minimax-limits';
-import { MAX_AUDIO_UPLOADS, MAX_VIDEO_INPUT_BYTES } from '@/lib/video-references';
+import { H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS } from '@/lib/minimax-limits';
+import { MAX_VIDEO_INPUT_BYTES } from '@/lib/video-references';
 import { toast } from '@/components/ui/toaster';
 import type { Clip } from './reference-video-input';
 
@@ -41,15 +41,15 @@ async function readAudio(file: File, h3: boolean): Promise<Clip> {
   }
 }
 
-export function ReferenceAudioInput({ items, onAdd, onRemove, onBusy, h3 }: {
+export function ReferenceAudioInput({ items, onAdd, onRemove, onBusy, h3, maxAudios }: {
   h3: boolean;
+  maxAudios: number;
   items: Clip[]; onAdd: (items: Clip[]) => boolean;
   onRemove: (index: number) => void; onBusy: (value: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const [playing, setPlaying] = useState('');
-  const maxAudios = h3 ? H3_MAX_AUDIOS : MAX_AUDIO_UPLOADS;
   async function receive(files: File[]) {
     if (busy.current || !files.length || input.current?.matches(':disabled')) return;
     if (files.length + items.length > maxAudios) {

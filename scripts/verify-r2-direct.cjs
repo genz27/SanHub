@@ -99,7 +99,7 @@ test('S3 encoding matches official SDK for Unicode, literal percent, plus, space
 test('references require their exact canonical ID and have no derivative route', async t => {
   const { bucket } = fixture(t, { pathPrefix: '' });
   const signer = await createR2Signer();
-  for (const index of [0, 19]) {
+  for (const index of [0, 19, 20, 49]) {
     const reference = generation + '-ref-' + index;
     const object = reference + '.webp';
     const value = pointer(object);
@@ -110,7 +110,7 @@ test('references require their exact canonical ID and have no derivative route',
     assert.ok(await signer.sign(value, reference, 'preview') === null);
     assert.ok(await signer.sign(value, reference + '1', 'original') === null);
   }
-  for (const suffix of ['-ref-20', '-ref-00', '-ref--1', '-ref-0-ref-1', '-ref-0-x']) {
+  for (const suffix of ['-ref-50', '-ref-00', '-ref--1', '-ref-0-ref-1', '-ref-0-x']) {
     const id = generation + suffix;
     assert.ok(await signer.sign(pointer(id + '.png'), id, 'original') === null);
   }

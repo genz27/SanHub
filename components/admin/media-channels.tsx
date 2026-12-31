@@ -7,10 +7,10 @@ import { Modal } from '@/components/ui/modal';
 import { CustomSelect } from '@/components/ui/select-custom';
 import { toast } from '@/components/ui/toaster';
 import {
-  apiBase, imageDefaults, modelKind, providers, supportsProvider, videoDefaults, type MediaKind,
+  apiBase, imageDefaults, matchesMeaiccProtocol, modelKind, providers, supportsProvider, videoDefaults, type MediaKind,
 } from '@/lib/media-providers';
 import type { ImageModel, VideoModel } from '@/types';
-import { MEAICC_MODEL } from '@/lib/video-references';
+import { meaiccDescription, meaiccModels } from '@/lib/meaicc-models';
 
 type Channel = {
   id: string; type: string; name: string; baseUrl: string; hasApiKey: boolean; enabled: boolean;
@@ -53,7 +53,7 @@ function Credentials({ record, provider, override = false }: {
       使用 H3 V2 原生协议。可填写自定义服务地址，系统会自动补全 /v2。
     </p>}
     {provider === 'meaicc' && !override && <p className="text-xs leading-5 text-muted-foreground">
-      使用 Meaicc 的 Seedance 2.0 协议，自动补全 /v1。参考素材需要默认 R2 / S3 桶支持 HTTPS 签名读取。
+      Meaicc 视频接口自动补全 /v1，支持 Seedance、HappyWan、Kling、Magi 和 Muse。参考素材需要默认 R2 / S3 桶支持 HTTPS 签名读取。
     </p>}
     {cloud && <p className="text-xs leading-5 text-muted-foreground">
       替换 PROJECT_ID。Nano Banana 3 使用 global，Veo 使用支持该模型的区域与对应域名。
@@ -163,7 +163,7 @@ function ModelEditor({ channel, kind, model, save, busy }: {
   channel: Channel; kind: MediaKind; model?: Model; save: Save; busy: boolean;
 }) {
   const meaicc = channel.type === 'meaicc';
-  const [id, setId] = useState(model?.apiModel || (meaicc ? MEAICC_MODEL : ''));
+  const [id, setId] = useState(model?.apiModel || (meaicc ? meaiccModels[0] : ''));
   const path = '/api/admin/' + kind + '-models';
   const defaults = kind === 'image' ? imageDefaults(channel.type, id) : videoDefaults(channel.type, id);
   const spec = model || defaults;
@@ -189,9 +189,13 @@ function ModelEditor({ channel, kind, model, save, busy }: {
       });
     } catch (error) { report(error); }
   }}>
-    <label className="block">{meaicc ? 'Meaicc 模型 ID' : '官方模型 ID'}
-      <input className={input} required value={id} readOnly={!!model || meaicc} maxLength={200} onChange={e => setId(e.target.value)} />
-    </label>
+    {meaicc && !model ? <div>Meaicc 模型 ID
+      <CustomSelect label="Meaicc 模型 ID" className="mt-1.5 w-full" value={id} onValueChange={setId}
+        options={meaiccModels.map(value => ({ value, label: value, description: meaiccDescription(value) }))} />
+    </div> : <label className="block">{meaicc ? 'Meaicc 模型 ID' : '官方模型 ID'}
+      <input className={input} required value={id} readOnly={!!model} maxLength={200} onChange={e => setId(e.target.value)} />
+    </label>}
+    {meaicc && <p className="text-xs text-muted-foreground">{meaiccDescription(id)}</p>}
     <label className="block">显示名称
       <input name="name" className={input} defaultValue={model?.name} placeholder={id} />
     </label>
@@ -230,7 +234,7 @@ function ModelPicker({ channel, kind, models, save, busy }: {
   const path = '/api/admin/' + kind + '-channels/models';
   const minimax = channel.type === 'minimax';
   const meaicc = channel.type === 'meaicc';
-  const protocolMatches = (id: string) => meaicc === (id === MEAICC_MODEL);
+  const protocolMatches = (id: string) => matchesMeaiccProtocol(channel.type, id);
   const available = remote ?? providers[channel.type][kind] ?? [];
   const existing = useMemo(() => new Set(models.map(m => m.apiModel)), [models]);
   const filtered = available.filter(id => id.toLowerCase().includes(query.trim().toLowerCase()));
@@ -250,7 +254,8 @@ function ModelPicker({ channel, kind, models, save, busy }: {
       {remote && <button className={action} onClick={() => toggleSource()}>查看模型示例</button>}
     </div>
     <p className="text-xs text-muted-foreground">{meaicc
-      ? (remote ? 'API 返回 ' + remote.length + ' 项。' : '') + '当前协议仅适配 ' + MEAICC_MODEL + '，支持 720p、10 秒和 15 秒。'
+      ? (remote ? 'API 返回 ' + remote.length + ' 项。' : '模型示例，实际权限以接口返回为准。') +
+        '按原模型 ID 提交，分辨率、时长和素材限制随模型切换。导入后请核对各档积分。'
       : minimax
       ? remote ? '任务查询鉴权通过，当前协议使用 MiniMax-H3。' : 'V2 仅提供 MiniMax-H3，通过只读任务查询核验密钥。'
       : remote ? 'API 实际返回 ' + remote.length + ' 项。请核对所选模型的生成能力。'
@@ -258,18 +263,20 @@ function ModelPicker({ channel, kind, models, save, busy }: {
     <input className={input} value={query} placeholder="搜索模型 ID" onChange={e => { setQuery(e.target.value); setLimit(60); }} />
     <div className="flex items-center justify-between text-xs text-muted-foreground">
       <button className={action} disabled={fetching} onClick={() => setSelected(filtered.filter(id =>
-        !existing.has(id) && protocolMatches(id) && modelKind(id) === kind).slice(0, 200))}>选择匹配的{kind === 'image' ? '图片' : '视频'}模型（最多 200 项）</button>
+        !existing.has(id) && protocolMatches(id) && modelKind(id, channel.type) === kind).slice(0, 200))}>选择匹配的{kind === 'image' ? '图片' : '视频'}模型（最多 200 项）</button>
       <button className={action} onClick={() => setSelected([])}>清空</button>
     </div>
     <div className="max-h-[40vh] divide-y divide-white/5 overflow-y-auto">
       {filtered.slice(0, limit).map(id => {
-        const known = modelKind(id);
+        const known = modelKind(id, channel.type);
         const disabled = existing.has(id) || !protocolMatches(id) || !!known && known !== kind;
         return <label key={id} className="flex items-center gap-3 py-3 text-sm">
           <input type="checkbox" checked={selected.includes(id)} disabled={disabled}
             onChange={e => setSelected(e.target.checked ? [...selected, id] : selected.filter(item => item !== id))} />
           <span className="min-w-0 flex-1 break-all font-mono text-xs">{id}</span>
-          <span className="text-xs text-muted-foreground">{existing.has(id) ? '已添加' : !protocolMatches(id) ? '协议不匹配' : known === 'video' ? '视频' : known === 'image' ? '图片' : known === 'other' ? '非媒体' : '待核对'}</span>
+          <span className="max-w-[48%] shrink-0 text-right text-xs text-muted-foreground">{existing.has(id) ? '已添加'
+            : meaicc ? meaiccDescription(id) ?? '参数待核对'
+            : !protocolMatches(id) ? '协议不匹配' : known === 'video' ? '视频' : known === 'image' ? '图片' : known === 'other' ? '非媒体' : '待核对'}</span>
         </label>;
       })}
       {filtered.length > limit && <button className={action} onClick={() => setLimit(limit + 60)}>加载更多</button>}

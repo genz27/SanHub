@@ -1,5 +1,6 @@
 import { H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS, H3_MAX_AUDIOS } from './minimax-limits';
-import { MAX_AUDIO_UPLOADS, MAX_VIDEO_INPUT_BYTES } from './video-references';
+import { MAX_VIDEO_INPUT_BYTES } from './video-references';
+import { meaiccProfile } from './meaicc-models';
 import { VideoInputError, type VideoSource } from './video-upload';
 
 const mpeg1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
@@ -106,9 +107,10 @@ export function readMinimaxAudios(sources: VideoSource[]) {
   return readReferenceAudios(sources, 'minimax');
 }
 
-export async function readReferenceAudios(sources: VideoSource[], provider: string): Promise<{ mimeType: string; data: string }[]> {
+export async function readReferenceAudios(sources: VideoSource[], provider: string, model = '', videoSeconds = 0) {
   const h3 = provider === 'minimax';
-  const max = h3 ? H3_MAX_AUDIOS : provider === 'meaicc' ? MAX_AUDIO_UPLOADS : 0;
+  const profile = provider === 'meaicc' ? meaiccProfile(model) : undefined;
+  const max = h3 ? H3_MAX_AUDIOS : profile?.audios ?? 0;
   if (sources.length > max) throw new VideoInputError('当前设置最多支持 ' + max + ' 段参考音频');
   const audios = [];
   let total = 0;
@@ -129,6 +131,9 @@ export async function readReferenceAudios(sources: VideoSource[], provider: stri
     if (h3 && (seconds < 2 || seconds > H3_MAX_AUDIO_SECONDS)) throw new VideoInputError('每段参考音频须为 2–15 秒');
     total += seconds;
     if (h3 && total > H3_MAX_AUDIO_SECONDS) throw new VideoInputError('参考音频总时长不能超过 15 秒');
+    if (profile?.maxMotionSeconds && total + videoSeconds - profile.maxMotionSeconds > 1e-9) {
+      throw new VideoInputError('参考视频和音频合计不能超过 ' + profile.maxMotionSeconds + ' 秒');
+    }
     audios.push({ mimeType: wav ? 'audio/wav' : 'audio/mpeg', data: bytes.toString('base64') });
   }
   return audios;
