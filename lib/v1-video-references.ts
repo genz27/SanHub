@@ -1,8 +1,8 @@
 import { H3_MAX_AUDIOS, H3_MAX_AUDIO_BYTES } from './minimax-limits';
-import { readMinimaxAudios } from './minimax-input';
+import { readReferenceAudios } from './minimax-input';
 import { MAX_REFERENCE_BYTES, validReference, type ReferenceImage } from './media-input';
 import { parseDataUrl } from './v1-data-url';
-import { referenceError, videoReferenceLimits, type VideoLimits } from './video-references';
+import { MAX_AUDIO_UPLOADS, referenceError, videoReferenceLimits, type VideoLimits } from './video-references';
 import { validateVideoImages, VideoInputError } from './video-upload';
 import { prepareVideoReferences } from './video-prepare';
 import { canTrimVideo } from './video-trim';
@@ -24,7 +24,7 @@ export async function serviceVideoReferences(
   const limits: VideoLimits = videoReferenceLimits(provider, model, duration);
   const images = entries(body.reference_images, 'image_url', limits.images);
   const videos = entries(body.reference_videos, 'video_url', limits.videos);
-  const audios = entries(body.reference_audios, 'audio_url', limits.minimax ? H3_MAX_AUDIOS : 0);
+  const audios = entries(body.reference_audios, 'audio_url', limits.minimax ? H3_MAX_AUDIOS : provider === 'meaicc' ? MAX_AUDIO_UPLOADS : 0);
   const files: ReferenceImage[] = [];
   if (body.input_reference !== undefined) {
     if (images.length || videos.length || audios.length) throw new Error('Cannot combine input_reference and reference arrays');
@@ -55,17 +55,17 @@ export async function serviceVideoReferences(
     if (!size || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('Invalid base64 video_url');
     sources.push({ type: head[1], size, buffer: Buffer.from(data, 'base64') });
   }
-  const referenceAudios = await readMinimaxAudios(audios.map(url => {
+  const referenceAudios = await readReferenceAudios(audios.map(url => {
     const audio = parseDataUrl(url);
     if (!audio || !/^audio\/(?:mpeg|mp3|x-mp3|wav|x-wav|wave|vnd\.wave)$/.test(audio.mimeType)) {
       throw new Error('Expected an inline base64 audio_url');
     }
     const size = Buffer.byteLength(audio.data, 'base64');
     bytes += size;
-    if (bytes > limits.maxBytes || size > H3_MAX_AUDIO_BYTES || audio.data.length % 4 ||
+    if (bytes > limits.maxBytes || (limits.minimax && size > H3_MAX_AUDIO_BYTES) || audio.data.length % 4 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data)) throw new Error('Invalid base64 audio_url or size');
     return { type: audio.mimeType, size, buffer: Buffer.from(audio.data, 'base64') };
-  }));
+  }), provider);
   const prepared = await prepareVideoReferences(sources, limits, bytes, [], signal).catch(error => {
     if (error instanceof VideoInputError) throw error;
     throw new Error('Invalid video_url media');

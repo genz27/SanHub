@@ -49,7 +49,9 @@ export class ProviderError extends Error {
     const error = record(data.error);
     const nested = record(error.error);
     const detail = Array.isArray(data.detail) ? data.detail[0] : data.detail;
-    const reason = [error.message, error.error_user_msg, error.detail, nested.message,
+    const statusDetail = provider === 'meaicc' && typeof data.status === 'string'
+      ? /^failed\s*[:：]\s*([\s\S]*)$/i.exec(data.status)?.[1] : undefined;
+    const reason = [statusDetail, error.message, error.error_user_msg, error.detail, nested.message,
       detail, record(detail).msg, record(detail).message, data.error_message, data.message, data.error, data.reason, payload]
       .map(value => safeText(value, secrets)).find(Boolean);
     const code = identifier(error.code ?? nested.code ?? data.code ?? data.error_code ?? error.type, secrets);

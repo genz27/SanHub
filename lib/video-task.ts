@@ -2,6 +2,7 @@ import type { Generation, SoraGenerateRequest } from '@/types';
 import type { getVideoModelWithChannel } from './db/video-catalog-runtime';
 import { failOrCancelGeneration, updateGeneration, updateGenerationProgress } from './db/generation-mutations';
 import { persistGenerationReferenceImages } from './generation-reference-media';
+import { imageUrl } from './native-api';
 import { generationFailure } from './provider-error';
 import { generateNativeVideo } from './sora';
 
@@ -13,8 +14,11 @@ export async function runVideo(
 ) {
   const { id, userId, cost, params } = generation;
   try {
-    const references = request.files?.length
-      ? await persistGenerationReferenceImages(id, request.files, publicBaseUrl) : undefined;
+    // The service API strips data URI headers. Preserve the type when persisting
+    // the exact object that will be signed for Meaicc.
+    const files = config.channel.type === 'meaicc'
+      ? request.files?.map(file => ({ data: imageUrl(file) })) : request.files;
+    const references = files?.length ? await persistGenerationReferenceImages(id, files, publicBaseUrl) : undefined;
     const metadata = { ...params, referenceImages: references };
     if (!await updateGeneration(id, { status: 'processing', params: metadata }, userId)) return;
     let lastProgress = 0;
@@ -22,7 +26,7 @@ export async function runVideo(
       if (progress - lastProgress < 5) return;
       lastProgress = progress;
       void updateGenerationProgress(id, progress).catch(error => console.warn('Progress write failed', error));
-    }, config, userId);
+    }, config, userId, references ? { generationId: id, pointers: references } : undefined);
     const { saveMediaAsync, saveVideoResponse } = await import('@/lib/media-storage');
     const resultUrl = 'content' in result
       ? await saveVideoResponse(id, result.content, publicBaseUrl)

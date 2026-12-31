@@ -2,11 +2,11 @@ import type { NextRequest } from 'next/server';
 import { getVideoModelWithChannel } from '@/lib/db/video-catalog-runtime';
 import { admitGeneration, validRequestId } from '@/lib/db/generation-client-request';
 import { assertPromptsAllowed } from '@/lib/prompt-blocklist';
-import { resolveVideoOptions } from '@/lib/sora';
+import { prepareVideoOptions } from '@/lib/sora';
 import { boundedVideoBody, videoReferenceDigest } from '@/lib/video-upload';
 import { serviceVideoReferences } from '@/lib/v1-video-references';
 import { H3_MODEL, h3Ratios, minimaxOutput } from '@/lib/minimax-limits';
-import { MUSE_VIDEO_SIZES, videoRatio } from '@/lib/video-references';
+import { meaiccRatios, MUSE_VIDEO_SIZES, videoRatio } from '@/lib/video-references';
 import { runVideo } from '@/lib/video-task';
 import { buildErrorResponse } from '@/lib/v1';
 import { requireApiKey, SERVICE_OWNER, serviceModels, videoStatus } from '@/lib/v1-media';
@@ -49,9 +49,11 @@ export async function POST(request: NextRequest) {
   if (!config) return buildErrorResponse('Unknown video model', 400);
   const { model } = config;
   const h3 = config.channel.type === 'minimax';
+  const meaicc = config.channel.type === 'meaicc';
   const allowed = ['model', 'prompt', 'seconds', 'size', 'input_reference'];
-  if (h3) allowed.push('reference_audios', 'frame_mode', 'generate_audio');
-  if (h3 || config.channel.type === 'meta') allowed.push('reference_images', 'reference_videos', 'duration', 'ratio', 'resolution');
+  if (h3) allowed.push('generate_audio');
+  if (h3 || meaicc) allowed.push('reference_audios', 'frame_mode');
+  if (h3 || meaicc || config.channel.type === 'meta') allowed.push('reference_images', 'reference_videos', 'duration', 'ratio', 'resolution');
   if (Object.keys(body).some(key => !allowed.includes(key))) return buildErrorResponse('Unsupported video parameter', 400);
   if (('duration' in body && 'seconds' in body) || ('ratio' in body && 'size' in body)) {
     return buildErrorResponse('Conflicting video parameters', 400);
@@ -60,20 +62,20 @@ export async function POST(request: NextRequest) {
     return buildErrorResponse('Invalid resolution', 400);
   }
   const size = body.size;
-  const sizes = config.channel.type === 'meta' ? MUSE_VIDEO_SIZES : { '16:9': '1280x720', '9:16': '720x1280' };
+  const sizes = config.channel.type === 'meta' || meaicc ? MUSE_VIDEO_SIZES : { '16:9': '1280x720', '9:16': '720x1280' };
   const output = h3 && size !== undefined ? minimaxOutput(size) : undefined;
   if (h3 && size !== undefined && (!output || ('resolution' in body && body.resolution !== output.resolution))) {
     return buildErrorResponse('Invalid H3 size or conflicting resolution', 400);
   }
   const ratio = 'ratio' in body ? body.ratio : output?.ratio ?? Object.entries(sizes).find(([, pixels]) => pixels === size)?.[0];
-  const ratios = h3 ? [...h3Ratios, 'adaptive'] : Object.keys(sizes);
+  const ratios = h3 ? [...h3Ratios, 'adaptive'] : meaicc ? meaiccRatios : Object.keys(sizes);
   if (('size' in body || 'ratio' in body) && !ratios.includes(ratio)) {
     return buildErrorResponse('Invalid size or ratio', 400);
   }
-  if (h3 && 'input_reference' in body && 'frame_mode' in body && body.frame_mode !== 'first_frame') {
+  if ((h3 || meaicc) && 'input_reference' in body && 'frame_mode' in body && body.frame_mode !== 'first_frame') {
     return buildErrorResponse('input_reference requires first_frame mode', 400);
   }
-  const frameMode = h3 && 'input_reference' in body ? 'first_frame' : body.frame_mode;
+  const frameMode = (h3 || meaicc) && 'input_reference' in body ? 'first_frame' : body.frame_mode;
   const generateAudio = body.generate_audio === 'true' ? true : body.generate_audio === 'false' ? false : body.generate_audio;
   const aspectRatio = h3 && ratio === 'adaptive' ? ratio : ratio
     ? model.aspectRatios.find(a => videoRatio(a.value) === ratio)?.value : model.defaultAspectRatio;
@@ -95,8 +97,9 @@ export async function POST(request: NextRequest) {
         (!files.length && !referenceVideos.length && !model.features.textToVideo)) {
       return buildErrorResponse('Unsupported video mode', 400);
     }
-    options = resolveVideoOptions(config, {
-      prompt, files, referenceVideos, referenceAudios, duration, aspectRatio, frameMode, generateAudio,
+    options = await prepareVideoOptions(config, {
+      prompt, files, referenceVideos, referenceAudios, duration, frameMode, generateAudio,
+      aspectRatio: meaicc && !ratio ? undefined : aspectRatio,
       resolution: size && config.channel.type === 'xai' ? '720p' : output?.resolution ?? body.resolution,
     });
   } catch (error) {

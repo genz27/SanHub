@@ -194,6 +194,53 @@ test('submitting an image and video reference sends only the stable image path a
   assert.equal(JSON.parse(body).referenceVideoId, 'vid');
 });
 
+test('Seedance composer sends role-specific controls, resets H3 state and never submits a signed URL', async t => {
+  const draw = shallow(t);
+  install(t, { navigator: { onLine: true } });
+  t.mock.method(require('next-auth/react'), 'useSession', () => ({ data: { user: { id: 'viewer' } } }));
+  t.mock.method(require('../components/ui/toaster'), 'toast', () => {});
+  const submit = t.mock.method(require('../lib/generation-submit'), 'submitStudioGeneration', async () => null);
+  const { videoDefaults } = require('../lib/media-providers');
+  const { ReferenceAudioInput } = require('../components/generator/reference-audio-input');
+  const { InlineToggle } = require('../components/generator/inline-toggle');
+  const model = (provider, apiModel) => {
+    const options = videoDefaults(provider, apiModel);
+    return { kind: 'video', id: apiModel, provider, apiModel, reference: true, videoReference: true,
+      ratios: options.aspectRatios, defaultRatio: options.defaultAspectRatio, ...options };
+  };
+  const h3 = model('minimax', 'MiniMax-H3');
+  const seedance = model('meaicc', 'sd-2-c1');
+  const props = { selected: h3, models: [h3, seedance], referenceId: 'img', referenceVideoId: null, sourceImageUrl: image };
+  const tree = () => draw(Composer, props);
+  const modes = () => find(tree(), e => e.props.options?.some(o => o.value === 'first_frame'));
+  const action = () => find(tree(), e => e.type === 'button' && e.props.className?.includes('ml-auto'));
+  modes().props.onChange('last_frame');
+  props.selected = seedance;
+  tree();
+  assert.equal(modes().props.value, 'reference');
+  assert.deepEqual(modes().props.options.map(o => o.value), ['reference', 'first_frame', 'first_last']);
+  assert.equal(find(tree(), e => e.type === ReferenceAudioInput).props.h3, false);
+  assert.equal(find(tree(), e => e.type === InlineToggle && e.props.label === '\u751f\u6210\u58f0\u97f3'), undefined);
+  assert.deepEqual(find(tree(), e => e.props.options?.some(o => o.value === '1:1')).props.options.map(o => o.value),
+    ['16:9', '9:16', '1:1']);
+  modes().props.onChange('first_last');
+  assert.equal(action().props.disabled, true);
+  modes().props.onChange('first_frame');
+  assert.equal(find(tree(), e => e.type === ReferenceVideoInput || e.type === ReferenceAudioInput), undefined);
+  find(tree(), e => e.type === 'textarea').props.onChange({ target: { value: 'A bird' } });
+  assert.equal(action().props.disabled, false);
+  action().props.onClick();
+  await Promise.resolve();
+  assert.equal(submit.mock.callCount(), 1);
+  const input = JSON.parse(submit.mock.calls[0].arguments[1]);
+  assert.equal(input.frameMode, 'first_frame');
+  assert.equal(input.resolution, '720p');
+  assert.equal(input.duration, '10s');
+  assert.equal(input.expectedImageCount, '1');
+  assert.equal(input.referenceImageUrl, '/api/media/img');
+  assert.equal('generateAudio' in input || 'aspectRatio' in input, false);
+});
+
 test('renewal leaves active playback intact until pause, then restores position on the new URL', t => {
   const draw = shallow(t);
   const player = src => GalleryVideo({ src, mode: 'detail' });

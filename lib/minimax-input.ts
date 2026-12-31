@@ -1,4 +1,5 @@
 import { H3_MAX_AUDIO_BYTES, H3_MAX_AUDIO_SECONDS, H3_MAX_AUDIOS } from './minimax-limits';
+import { MAX_AUDIO_UPLOADS, MAX_VIDEO_INPUT_BYTES } from './video-references';
 import { VideoInputError, type VideoSource } from './video-upload';
 
 const mpeg1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
@@ -25,7 +26,7 @@ function xingTrim(frame: Buffer, version: number) {
 
 // Count complete MPEG Layer III frames, including variable bit rates. Do not
 // trust ID3 duration tags, the first frame's bitrate or client metadata.
-function mp3Seconds(bytes: Buffer) {
+function mp3Seconds(bytes: Buffer, maxFrames: number) {
   let pos = 0;
   if (bytes.toString('latin1', 0, 3) === 'ID3') {
     if (bytes.length < 10 || bytes[3] < 2 || bytes[3] > 4) invalid();
@@ -42,8 +43,7 @@ function mp3Seconds(bytes: Buffer) {
   let sampleRate = 0;
   let trim = 0;
   for (let index = 0; pos < end; index++) {
-    // Even at the highest sample rate there are fewer than 700 frames in 15 s.
-    if (index >= 700 || pos + 4 > end || bytes[pos] !== 0xff || (bytes[pos + 1] & 0xe6) !== 0xe2) invalid();
+    if (index >= maxFrames || pos + 4 > end || bytes[pos] !== 0xff || (bytes[pos + 1] & 0xe6) !== 0xe2) invalid();
     const version = (bytes[pos + 1] >> 3) & 3;
     const rate = [44100, 48000, 32000][(bytes[pos + 2] >> 2) & 3] / [4, 0, 2, 1][version];
     const bitrate = (version === 3 ? mpeg1 : mpeg2)[bytes[pos + 2] >> 4];
@@ -61,7 +61,7 @@ function mp3Seconds(bytes: Buffer) {
   return (samples - trim) / sampleRate;
 }
 
-function wavSeconds(bytes: Buffer) {
+function wavSeconds(bytes: Buffer, maxFrames: number) {
   if (bytes.length < 12 || bytes.toString('latin1', 0, 4) !== 'RIFF' ||
       bytes.toString('latin1', 8, 12) !== 'WAVE' || bytes.readUInt32LE(4) !== bytes.length - 8) invalid();
   let format: Buffer | undefined;
@@ -88,7 +88,7 @@ function wavSeconds(bytes: Buffer) {
         format.toString('hex', 26, 40) !== '000000001000800000aa00389b71') invalid();
     codec = format.readUInt16LE(24);
   }
-  if (codec === 0x55) return mp3Seconds(data);
+  if (codec === 0x55) return mp3Seconds(data, maxFrames);
   const channels = format.readUInt16LE(2);
   const rate = format.readUInt32LE(4);
   const blockSize = format.readUInt16LE(12);
@@ -102,20 +102,33 @@ function wavSeconds(bytes: Buffer) {
   return data.length / blockSize / rate;
 }
 
-export async function readMinimaxAudios(sources: VideoSource[]): Promise<{ mimeType: string; data: string }[]> {
-  if (sources.length > H3_MAX_AUDIOS) throw new VideoInputError('MiniMax 最多支持 3 段参考音频');
+export function readMinimaxAudios(sources: VideoSource[]) {
+  return readReferenceAudios(sources, 'minimax');
+}
+
+export async function readReferenceAudios(sources: VideoSource[], provider: string): Promise<{ mimeType: string; data: string }[]> {
+  const h3 = provider === 'minimax';
+  const max = h3 ? H3_MAX_AUDIOS : provider === 'meaicc' ? MAX_AUDIO_UPLOADS : 0;
+  if (sources.length > max) throw new VideoInputError('当前设置最多支持 ' + max + ' 段参考音频');
   const audios = [];
   let total = 0;
+  let bytesRead = 0;
   for (const source of sources) {
-    if (source.size > H3_MAX_AUDIO_BYTES) throw new VideoInputError('单段参考音频不能超过 15 MiB');
+    if (h3 && source.size > H3_MAX_AUDIO_BYTES) throw new VideoInputError('单段参考音频不能超过 15 MiB');
+    bytesRead += source.size;
+    if (bytesRead > MAX_VIDEO_INPUT_BYTES) throw new VideoInputError('参考音频超出本站上传限制');
     const wav = /^audio\/(?:wav|wave|x-wav|vnd\.wave)$/.test(source.type);
     if (!source.size || (!wav && !/^audio\/(?:mpeg|mp3|x-mp3)$/.test(source.type))) invalid();
     const bytes = 'buffer' in source ? source.buffer : Buffer.from(await source.arrayBuffer());
     if (bytes.length !== source.size) invalid();
-    const seconds = wav ? wavSeconds(bytes) : mp3Seconds(bytes);
-    if (seconds < 2 || seconds > H3_MAX_AUDIO_SECONDS) throw new VideoInputError('每段参考音频须为 2–15 秒');
+    // H3 needs fewer than 700 frames for 15 seconds. For other channels,
+    // the shortest possible Layer III frame is 24 bytes.
+    const maxFrames = h3 ? 700 : Math.floor(bytes.length / 24);
+    const seconds = wav ? wavSeconds(bytes, maxFrames) : mp3Seconds(bytes, maxFrames);
+    if (!Number.isFinite(seconds) || seconds <= 0) invalid();
+    if (h3 && (seconds < 2 || seconds > H3_MAX_AUDIO_SECONDS)) throw new VideoInputError('每段参考音频须为 2–15 秒');
     total += seconds;
-    if (total > H3_MAX_AUDIO_SECONDS) throw new VideoInputError('参考音频总时长不能超过 15 秒');
+    if (h3 && total > H3_MAX_AUDIO_SECONDS) throw new VideoInputError('参考音频总时长不能超过 15 秒');
     audios.push({ mimeType: wav ? 'audio/wav' : 'audio/mpeg', data: bytes.toString('base64') });
   }
   return audios;

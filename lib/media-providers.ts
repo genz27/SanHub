@@ -1,5 +1,5 @@
 import { H3_MODEL } from './minimax-limits';
-import { videoOutputOptions, videoReferenceLimits } from './video-references';
+import { MEAICC_MODEL, videoOutputOptions, videoReferenceLimits } from './video-references';
 import { checkImageProvider, withImageCapabilities } from './image-capabilities';
 import type { ChannelType, VideoChannelType } from '@/types';
 
@@ -47,6 +47,7 @@ export const providers: Record<string, Provider> = {
   modelscope: { label: 'ModelScope', baseUrl: 'https://api-inference.modelscope.cn/v1', image: [] },
   gitee: { label: 'Moark (Gitee AI)', baseUrl: 'https://api.moark.com/v1', image: ['Kolors'] },
   minimax: { label: 'MiniMax H3 V2', baseUrl: 'https://h3.aigpu.cn/v2', video: [H3_MODEL] },
+  meaicc: { label: 'Meaicc · Seedance 2.0', baseUrl: 'https://api.meaicc.com/v1', video: [MEAICC_MODEL] },
   'openai-video': { label: 'OpenAI Videos (custom API)', baseUrl: '', video: [] },
 };
 
@@ -78,6 +79,7 @@ export function apiBase(type: string, value: string): string {
 }
 
 export function modelKind(id: string): MediaKind | 'other' | undefined {
+  if (id === MEAICC_MODEL) return 'video';
   if (id.toLowerCase() === H3_MODEL.toLowerCase()) return 'video';
   if (/^(?:muse-video|grok-imagine-video|gemini-omni|veo-|sora-)|-video(?:-|$)/i.test(id)) return 'video';
   if (/image|nano-banana|^dall-e|(?:^|\/)flux|kolors|stable-diffusion/i.test(id)) return 'image';
@@ -100,7 +102,8 @@ export function modelBase(type: string, kind: MediaKind, baseUrl: string, model:
     throw new Error('Configure a Google Cloud Veo channel');
   }
   if (kind === 'video') {
-    if ((type === 'minimax' && model !== H3_MODEL) ||
+    if ((type === 'meaicc') !== (model === MEAICC_MODEL) ||
+        (type === 'minimax' && model !== H3_MODEL) ||
         (model.toLowerCase() === H3_MODEL.toLowerCase() && type !== 'minimax' && type !== 'openai-video') ||
         (model.startsWith('muse-video-') && type !== 'meta') ||
         (model.startsWith('grok-imagine-video') && type !== 'xai') ||

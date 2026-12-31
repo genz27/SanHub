@@ -1,4 +1,4 @@
-import { readMinimaxAudios } from '@/lib/minimax-input';
+import { readReferenceAudios } from '@/lib/minimax-input';
 import { prepareVideoReferences } from '@/lib/video-prepare';
 import { canTrimVideo } from '@/lib/video-trim';
 import { parseVideoTrims, videoSubmission, videoReferenceDigest, VideoInputError, validateVideoImages } from '@/lib/video-upload';
@@ -13,11 +13,18 @@ import { runVideo } from '@/lib/video-task';
 import { getRateLimitConfig } from '@/lib/db/system-config-rate-limit';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { assertPromptsAllowed, isPromptBlockedError } from '@/lib/prompt-blocklist';
-import { resolveVideoOptions } from '@/lib/sora';
+import { prepareVideoOptions } from '@/lib/sora';
 import { addStoredReferences, referenceSources } from '@/lib/reference-video';
 
 export const maxDuration = 4200;
 export const dynamic = 'force-dynamic';
+
+// Browser uploads have their own contract. Never silently discard a provider
+// alias and start a text-only generation when references were intended.
+const meaiccFields = new Set([
+  'modelId', 'prompt', 'files', 'duration', 'aspectRatio', 'resolution', 'frameMode', 'clientRequestId',
+  'expectedImageCount', 'expectedAudioCount', 'expectedVideoCount', 'referenceImageUrl', 'referenceVideoId',
+]);
 
 export async function POST(request: NextRequest) {
   try {
@@ -46,11 +53,14 @@ export async function POST(request: NextRequest) {
     const [config] = await Promise.all([getVideoModelWithChannel(body.modelId), assertPromptsAllowed([prompt])]);
     if (!config) return NextResponse.json({ error: 'Unknown video model' }, { status: 404 });
     const { model } = config;
+    if (config.channel.type === 'meaicc' && Object.keys(body).some(key => !meaiccFields.has(key))) {
+      return NextResponse.json({ error: '请使用创作页选择素材和首尾帧模式' }, { status: 400 });
+    }
     const limits: VideoLimits = videoReferenceLimits(config.channel.type, model.apiModel, body.duration || model.defaultDuration);
     if (body.images !== undefined || body.referenceImages !== undefined) {
       return NextResponse.json({ error: '请使用 files 或 referenceImageUrl 提交参考图' }, { status: 400 });
     }
-    if ((!limits.minimax && (audios.length || body.expectedAudioCount !== undefined)) ||
+    if ((!limits.minimax && config.channel.type !== 'meaicc' && (audios.length || body.expectedAudioCount !== undefined)) ||
         'frame_mode' in body || 'generate_audio' in body || 'content' in body) {
       return NextResponse.json({ error: 'Unsupported video parameter' }, { status: 400 });
     }
@@ -81,7 +91,7 @@ export async function POST(request: NextRequest) {
     let prepared;
     let referenceAudios;
     try {
-      referenceAudios = await readMinimaxAudios(audios);
+      referenceAudios = await readReferenceAudios(audios, config.channel.type);
       validateVideoImages(config.channel.type, files);
       prepared = await prepareVideoReferences(videos, limits, bytes, trims, request.signal);
     } catch (error) {
@@ -100,7 +110,7 @@ export async function POST(request: NextRequest) {
     try {
       const tier = editing ? editTier(model.durations, clips[0].seconds) : undefined;
       if (editing && !tier) throw new Error('No configured duration covers this video');
-      options = resolveVideoOptions(config, {
+      options = await prepareVideoOptions(config, {
         prompt, files, referenceVideos, referenceAudios, resolution: body.resolution,
         frameMode: body.frameMode, generateAudio,
         duration: tier?.value ?? body.duration, aspectRatio: editing ? undefined : body.aspectRatio,
